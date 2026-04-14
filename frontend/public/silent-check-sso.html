@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <title>Silent Check SSO</title>
+</head>
+
+<body>
+    <script>
+        // This script is necessary for Keycloak's silent check-sso mechanism.
+        // It should be as minimal as possible.
+        if (window.parent && window.parent.Keycloak) {
+            window.parent.Keycloak.checkSsoIframe && window.parent.Keycloak.checkSsoIframe();
+        }
+    </script>
+</body>
+
+</html>
