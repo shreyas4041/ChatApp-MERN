@@ -10,17 +10,6 @@ A full-stack real-time messaging and WebRTC audio/video calling web application 
 
 ---
 
-## Demo & Live Link
-
-- **Live Demo:** `[Add your deployed URL here](https://your-live-app-url.com)`
-
-<!-- Replace the placeholders below with your actual GIF or screenshots before publishing -->
-| Chat & Messaging | Audio / Video Calling |
-| :---: | :---: |
-| ![Chat Demo](./docs/screenshots/chat-demo.gif) | ![Video Call Demo](./docs/screenshots/call-demo.png) |
-
----
-
 ## Features
 
 - **JWT Authentication:** User registration, login, persistent sessions, password hashing with `bcryptjs`, and automatic session expiration handling (`401`/`403` interceptor).
