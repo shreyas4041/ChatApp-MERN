@@ -1,34 +1,44 @@
-# Skype Clone
+# Vynora
 
-A full-stack real-time messaging and WebRTC audio/video calling web application built with React, Node.js, Express, MongoDB, and Socket.IO.
+A full-stack real-time messaging, group collaboration, and WebRTC audio/video calling platform built with React, Node.js, Express, MongoDB, Socket.IO, and Tailwind CSS.
 
 ![React](https://img.shields.io/badge/React-18-61DAFB?style=flat-square&logo=react&logoColor=black)
+![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-3-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white)
 ![Node.js](https://img.shields.io/badge/Node.js-Express-339933?style=flat-square&logo=node.js&logoColor=white)
 ![MongoDB](https://img.shields.io/badge/MongoDB-Mongoose-47A248?style=flat-square&logo=mongodb&logoColor=white)
 ![Socket.IO](https://img.shields.io/badge/Socket.IO-4.6-010101?style=flat-square&logo=socket.io&logoColor=white)
-![WebRTC](https://img.shields.io/badge/WebRTC-Audio%2FVideo-FF6F00?style=flat-square&logo=webrtc&logoColor=white)
+![WebRTC](https://img.shields.io/badge/WebRTC-Calls_%26_Meetings-FF6F00?style=flat-square&logo=webrtc&logoColor=white)
 
 ---
 
-## Demo & Live Link
+## Key Features
 
-- **Live Demo:** `[Add your deployed URL here](https://your-live-app-url.com)`
+### Chat & Messaging
+- **1:1 & Group Chat:** Instant messaging over Socket.IO with replies, forwarding, editing, typing indicators, `@mentions` in groups, pinned messages, starred messages, drafts (local + synced), and categories (`personal`, `work`, `news`, `friends`).
+- **Voice Notes:** Hold-to-record (or tap for hands-free) audio recording with a live volume waveform preview, listen-before-send preview, and **`1x` / `1.5x` / `2x`** playback speed controls.
+- **Rich Sharing & Utilities:** Polls, scheduled messages, disappearing messages, GIFs & stickers, link previews (with SSRF protections), location & contact sharing, and 25 MB file/media attachments with PDF preview.
+- **Global & Scoped Search:** Search across all conversations or inside a specific chat from the server.
+- **Scoped Deletion & Multi-Tab Sync:** **Delete for me** vs **Delete for everyone** on individual messages, chat clearing, and full conversations—plus real-time socket synchronization across all of a user's open tabs and read-receipt timestamps (**Sent** / **Read by…** / **Message info**).
 
-<!-- Replace the placeholders below with your actual GIF or screenshots before publishing -->
-| Chat & Messaging | Audio / Video Calling |
-| :---: | :---: |
-| ![Chat Demo](./docs/screenshots/chat-demo.gif) | ![Video Call Demo](./docs/screenshots/call-demo.png) |
+### Voice, Video & Group Meetings
+- **1:1 Calling:** Peer-to-peer WebRTC voice and video calls with screen sharing, camera/mic toggles, background blur, ringtones, call timer, and call recording.
+- **Advanced Call Concurrency:**
+  - Busy and in-meeting detection (`"in_meeting"` / `"on_call"` notifications).
+  - **Call Waiting:** Receive incoming calls while already on a call with **Hold & Answer** or **Decline**.
+  - **Hold, Resume & Swap:** Put calls on hold with a soft hold chime, swap between an active and held call, and automatically promote a held call when the active call ends.
+  - **Escalate to Group Call:** Add one or more users to a running 1:1 call to upgrade both participants seamlessly into a live meeting room.
+- **Group Meetings (`/meet/:code`):** Mesh WebRTC video rooms with lobby preview, active-speaker highlighting, in-meeting chat, raise hand, emoji reactions, waiting room, host controls (admit/reject, mute all, mute/kick participant), and background blur.
+- **In-Call Device Switcher:** Switch microphone, camera, and speaker outputs (`setSinkId`) mid-call without dropping the connection.
 
----
+### Recordings Vault & Drive Sync
+- **Vynora Recordings Vault (`/calls?tab=recordings`):** Automatically saves `.webm` call and meeting recordings per owner alongside local downloads, with inline playback, download, deletion, and email link sharing.
+- **Optional Google Drive Sync:** Supports OAuth2 upload directly to each user's `"Vynora Recordings"` Google Drive folder when `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are configured.
 
-## Features
-
-- **JWT Authentication:** User registration, login, persistent sessions, password hashing with `bcryptjs`, and automatic session expiration handling (`401`/`403` interceptor).
-- **User Search:** Search registered users by username/profile to discover contacts and start conversations.
-- **Friend Requests:** Send, accept, decline, or cancel friend requests, manage your friends list, and block/unblock users.
-- **1:1 & Group Real-Time Chat:** Instant message delivery via Socket.IO with typing indicators, online/offline presence, read receipts, message editing/deletion, forwarding, emoji reactions (`❤️`, `😂`, `😮`, `😢`, `👍`, `👎`), and conversation pinning, archiving, and categories (`personal`, `work`, `news`, `friends`).
-- **Audio / Video Calling:** Peer-to-peer WebRTC voice and video calls with screen sharing, mic mute/camera toggles, ringtones, call timer, busy/offline detection, and a 45-second unanswered call timeout.
-- **File & Photo Sharing:** Upload and preview images, videos, audio files, PDFs, Word documents, text files, and archives directly in chat, plus profile and group avatar uploads.
+### Account, Safety, Admin & PWA
+- **Auth & Privacy:** JWT sessions with revocation, forgot/reset password flow, active device sessions manager, privacy visibility controls (`online`, `lastSeen`, read receipts), blocking, and user/message reporting.
+- **Notifications & i18n:** Mute chats cleanly, desktop notifications + Web Push (VAPID), and UI localization in **English**, **Hindi**, and **Gujarati**.
+- **Admin Console (`/admin`):** Overview metrics, user account suspension/ban/restore controls, report triage, audit logs, and live error logs.
+- **Installable PWA:** Web manifest, custom Vynora branding/favicon, and offline-capable service worker (`sw.js`).
 
 ---
 
@@ -36,31 +46,32 @@ A full-stack real-time messaging and WebRTC audio/video calling web application 
 
 | Layer | Technology | Purpose |
 | :--- | :--- | :--- |
-| **Frontend** | React 18, Redux, Redux Thunk, React Router v6 | UI rendering, global state management, client-side routing |
-| **UI & UX** | Material UI v5, Emotion, Emoji Picker React, React Toastify | Light/Dark themes, responsive layout, emoji picker, toast alerts |
-| **Backend** | Node.js, Express 4 | REST API server, middleware pipeline, static upload serving |
-| **Real-Time & Calls** | Socket.IO 4, WebRTC (`RTCPeerConnection`) | Bi-directional chat/presence events & P2P audio/video signaling |
-| **Database** | MongoDB, Mongoose 7 | Persistent storage for users, conversations, messages, friend requests, and notifications |
-| **Auth & Security** | `jsonwebtoken`, `bcryptjs`, Helmet, `express-rate-limit`, `validator` | JWT auth, password hashing, HTTP hardening, rate limiting, input sanitization |
-| **File Uploads** | Multer | Multipart file validation, MIME filtering, and disk storage |
+| **Frontend** | React 18, Redux, Redux Thunk, React Router v6 | UI state, routing, WebRTC hooks |
+| **Styling & Icons** | Tailwind CSS, Lucide React, Emoji Picker React, React Toastify | Light/dark themes, responsive components, alerts |
+| **Backend** | Node.js, Express 4 | REST API, Multer uploads, auth & rate limiting |
+| **Real-Time & Calls** | Socket.IO 4, WebRTC (`RTCPeerConnection`), BullMQ (optional Redis) | Chat/presence sync, signaling, scheduled & cleanup jobs |
+| **Database** | MongoDB, Mongoose 7 | Users, conversations, messages, calls, meetings, recordings, reports |
+| **Security** | `jsonwebtoken`, `bcryptjs`, Helmet, `express-rate-limit`, `validator` | Auth, HTTP hardening, input/NoSQL sanitization |
 
 ---
 
-## Architecture Diagram
+## Architecture Overview
 
 ```mermaid
 flowchart LR
-    React["React Frontend<br/>(Redux + MUI + WebRTC)"]
-    REST["REST API (/api/*)<br/>JWT + Axios"]
-    WS["WebSocket (Socket.IO)<br/>Chat, Presence & Signaling"]
-    Express["Node.js / Express<br/>Controllers & Middleware"]
-    Mongo[("MongoDB<br/>(Mongoose Models)")]
-    Disk[("Local Storage<br/>(/uploads)")]
+    React["React SPA + PWA<br/>(Redux + Tailwind + WebRTC)"]
+    REST["REST API (/api/*)<br/>JWT + Multer"]
+    WS["Socket.IO<br/>Chat, Sync & Call Signaling"]
+    Express["Node.js / Express<br/>Controllers & Services"]
+    Workers["Workers / Scheduler<br/>(Inline or BullMQ + Redis)"]
+    Mongo[("MongoDB")]
+    Disk[("Local Storage<br/>(/uploads & Vault)")]
 
-    React -->|HTTP / JSON / Multipart| REST
-    React <-->|Persistent Socket| WS
+    React -->|HTTPS / JSON / Multipart| REST
+    React <-->|WebSocket| WS
     REST --> Express
     WS --> Express
+    Express --> Workers
     Express --> Mongo
     Express --> Disk
 ```
@@ -70,42 +81,42 @@ flowchart LR
 ## Setup Steps
 
 ### Prerequisites
-
-- **Node.js** (v16+ recommended) & **npm**
+- **Node.js** (v18+ recommended) & **npm**
 - **MongoDB** (local instance or MongoDB Atlas URI)
 
 ### 1. Clone the repository
 
 ```bash
-git clone https://github.com/sbhuva23/Skype_Clone-final.git
-cd Skype_Clone-final
+git clone https://github.com/shreyas4041/ChatApp-MERN.git
+cd ChatApp-MERN
 ```
 
 ### 2. Install dependencies
 
-Install packages for both `backend` and `frontend`:
-
 ```bash
-# Backend dependencies
-cd backend
-npm install
-
-# Frontend dependencies
-cd ../frontend
-npm install
+cd backend && npm install
+cd ../frontend && npm install
 ```
 
-### 3. Add environment variables
+### 3. Configure environment variables
 
 Create `backend/.env`:
 
 ```env
 PORT=8080
-MONGO_URI=mongodb://localhost:27017/skype_clone
+MONGO_URI=mongodb://127.0.0.1:27017/vynora
 JWT_SECRET=your_super_secret_jwt_key
 JWT_EXPIRES_IN=7d
-FRONTEND_URL=http://localhost:3000
+FRONTEND_URL=http://localhost:3001
 NODE_ENV=development
+
+# Optional integrations
+# REDIS_URL=redis://127.0.0.1:6379
+# GOOGLE_CLIENT_ID=your_google_oauth_client_id
+# GOOGLE_CLIENT_SECRET=your_google_oauth_client_secret
+# GOOGLE_DRIVE_REDIRECT_URI=http://localhost:8080/api/recordings/drive/callback
+# TURN_URLS=turn:your-turn-host:3478
+# TURN_SECRET=your_turn_secret
 ```
 
 Create `frontend/.env`:
@@ -115,42 +126,27 @@ REACT_APP_API_URL=http://localhost:8080/api
 REACT_APP_SOCKET_URL=http://localhost:8080
 ```
 
-> By default, `frontend/package.json` proxies `/api` requests to `http://localhost:8080`, and `socketService.js` defaults to `http://localhost:8080`.
-
-### 4. Run the application
-
-Start the backend and frontend in separate terminals:
+### 4. Run locally
 
 ```bash
-# Terminal 1 — Backend (runs on http://localhost:8080)
+# Terminal 1 — Backend (http://localhost:8080)
 cd backend
 npm run dev
-```
 
-```bash
-# Terminal 2 — Frontend (runs on http://localhost:3000)
+# Terminal 2 — Frontend (http://localhost:3001)
 cd frontend
 npm start
 ```
 
----
+### 5. Run automated tests & build
 
-## Design Decisions
+```bash
+# Backend unit & integration tests (Node test runner + MongoDB)
+cd backend && npm test
 
-### Why WebSockets (Socket.IO) instead of HTTP polling?
-Real-time chat, typing indicators, online presence, and WebRTC call signaling require low-latency, server-initiated updates. HTTP polling adds unnecessary request overhead and delay, whereas Socket.IO keeps a persistent bi-directional channel open (with automatic transport fallback between WebSocket and polling) and cleanly maps users to rooms (`userId` rooms for direct notifications/calls and `conversationId` rooms for group/1:1 chat).
+# Frontend unit & component tests
+cd frontend && npm test -- --watchAll=false
 
-### How Authentication Works
-1. **Registration & Login:** Passwords are hashed before persistence using `bcryptjs` (12 salt rounds). On successful login or registration, the backend signs a JWT containing the user's ID (`JWT_SECRET`, `JWT_EXPIRES_IN`).
-2. **REST Requests:** The frontend Axios interceptor attaches `Authorization: Bearer <token>` to outgoing requests, and the `protect` middleware verifies the JWT and loads `req.user` (excluding the password field). If the API returns `401` or `403`, a global event logs the user out cleanly.
-3. **WebSocket Handshake:** Socket.IO connections are authenticated in `io.use()` middleware before joining rooms—verifying that `query.token` is valid and `decoded.id === query.userId`.
-4. **API Protection:** Express routes are further protected with tiered `express-rate-limit` rules (e.g., stricter limits on `/api/auth` and `/api/files/upload`), `helmet` headers, and a custom request sanitizer that strips `__proto__`, `constructor`, `prototype`, `$`-prefixed keys, and dotted keys to prevent prototype pollution and NoSQL injection.
-
-### How Files Are Stored
-Chat attachments and avatars are handled by Multer middleware with MIME-type allowlists, filename sanitization, and size limits:
-- **Chat attachments (`POST /api/files/upload`):** Limited to **25 MB** and automatically routed by MIME type into `backend/uploads/photos`, `videos`, `audios`, `documents`, or `others`.
-- **Profile & group avatars (`PUT /api/users/profile`, `PUT /api/conversations/group/:conversationId/avatar`):** Restricted to image MIME types and capped at **5 MB** under `backend/uploads/avatars`.
-- **Serving & Tradeoff:** Express serves files statically at `/uploads`. Storing files on local disk keeps local setup simple with zero external credentials; for multi-instance or cloud deployments, this storage adapter can be swapped for S3 or Cloudinary.
-
-### Why WebRTC with STUN Signaling over Socket.IO
-Media streams (audio, video, and screen sharing) flow peer-to-peer between browsers using `RTCPeerConnection` to avoid routing high-bandwidth media through the Node.js server. Socket.IO acts solely as the signaling plane (`callUser`, `answerCall`, `signal`, `iceCandidate`, `endCall`, `callRejected`), while Google STUN servers (`stun:stun.l.google.com:19302`) handle NAT discovery. For strict corporate firewalls in production, a TURN relay can be added in `frontend/src/components/Call/CallModal.js`.
+# Frontend production build
+cd frontend && npm run build
+```
