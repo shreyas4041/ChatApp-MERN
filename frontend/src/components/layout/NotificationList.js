@@ -1,77 +1,74 @@
 import React from "react";
 import { useSelector, useDispatch } from "react-redux";
-import {
-  Box,
-  Typography,
-  List,
-  ListItem,
-  ListItemText,
-  Divider,
-  Button,
-  CircularProgress,
-  Popover,
-  Avatar,
-  ListItemAvatar,
-} from "@mui/material";
+import { useNavigate } from "react-router-dom";
 import { formatDistanceToNowStrict } from "date-fns";
+import {
+  Bell,
+  PhoneMissed,
+  Trash2,
+  UserPlus,
+  Users,
+  MessageCircle,
+} from "lucide-react";
 import {
   handleNotificationClick,
   markAllNotificationsAsRead,
   deleteAllNotifications,
 } from "../../redux/actions/notificationActions";
-import PersonIcon from "@mui/icons-material/Person";
-import MessageIcon from "@mui/icons-material/Message";
-import GroupIcon from "@mui/icons-material/Group";
-import CallMissedIcon from "@mui/icons-material/CallMissed";
-import DeleteIcon from "@mui/icons-material/Delete";
-import { useNavigate } from "react-router-dom";
-import getAvatarUrl from "../../utils/avatarUtils";
+import {
+  acceptFriendRequest,
+  declineFriendRequest,
+} from "../../redux/actions/friendRequestActions";
+import { Avatar, Button, EmptyState, Popover, Spinner, cn } from "../ui";
 
-const NotificationList = ({ open, anchorEl, onClose }) => {
+const iconFor = (type) => {
+  switch (type) {
+    case "friendRequest":
+    case "friendRequestAccepted":
+    case "friendRequestDeclined":
+      return <UserPlus size={18} />;
+    case "newMessage":
+      return <MessageCircle size={18} />;
+    case "callMissed":
+      return <PhoneMissed size={18} />;
+    case "groupInvite":
+    case "groupMemberAdded":
+    case "userAddedToGroup":
+    case "groupJoin":
+    case "groupLeave":
+    case "groupMemberRemoved":
+    case "groupRenamed":
+    case "groupDeleted":
+      return <Users size={18} />;
+    default:
+      return <Bell size={18} />;
+  }
+};
+
+// `placement`: "right-end" opens beside the desktop rail; on phones the
+// Popover automatically becomes a bottom sheet.
+const NotificationList = ({ open, anchorEl, onClose, placement = "right-end" }) => {
   const dispatch = useDispatch();
   const navigate = useNavigate();
+  const { notifications, loading, error } = useSelector((state) => state.notifications);
+  const pendingRequests = useSelector((state) => state.users.pendingRequests);
+  const list = notifications || [];
 
-  const { notifications, loading, error } = useSelector(
-    (state) => state.notifications
-  );
-
-  const listMaxHeight = 300; // px
-
-  const handleMarkAllRead = () => {
-    dispatch(markAllNotificationsAsRead());
-  };
+  // Friend request alerts get Accept / Decline while the request is open.
+  const openRequestFor = (notification) =>
+    notification.type === "friendRequest"
+      ? (pendingRequests || []).find((r) => r._id === notification.relatedEntity)
+      : null;
 
   const handleClearAll = () => {
-    if (
-      window.confirm(
-        "Are you sure you want to delete all notifications? This cannot be undone."
-      )
-    ) {
+    if (window.confirm("Delete all notifications? This cannot be undone.")) {
       dispatch(deleteAllNotifications());
     }
   };
 
-  const getNotificationIcon = (type) => {
-    switch (type) {
-      case "friendRequest":
-      case "friendRequestAccepted":
-      case "friendRequestDeclined":
-        return <PersonIcon fontSize="small" />;
-      case "newMessage":
-        return <MessageIcon fontSize="small" />;
-      case "callMissed":
-        return <CallMissedIcon fontSize="small" />;
-      case "groupInvite":
-      case "groupMemberAdded":
-      case "groupJoin":
-      case "groupLeave":
-      case "groupMemberRemoved":
-      case "groupRenamed":
-      case "groupDeleted":
-        return <GroupIcon fontSize="small" />;
-      default:
-        return null;
-    }
+  const open_ = (notification) => {
+    dispatch(handleNotificationClick(notification, navigate));
+    onClose();
   };
 
   return (
@@ -79,172 +76,97 @@ const NotificationList = ({ open, anchorEl, onClose }) => {
       open={open}
       anchorEl={anchorEl}
       onClose={onClose}
-      anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
-      transformOrigin={{ vertical: "top", horizontal: "right" }}
-      PaperProps={{
-        style: {
-          width: 300,
-          maxHeight: 400,
-          overflow: "hidden",
-        },
-        elevation: 8,
-      }}
+      placement={placement}
+      className="flex max-h-[min(520px,75dvh)] w-full flex-col sm:w-[380px]"
     >
-      <Box sx={{ display: "flex", flexDirection: "column", height: "100%" }}>
-        <Box
-          sx={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            p: 1.5,
-            borderBottom: (theme) => `1px solid ${theme.palette.divider}`,
-            flexShrink: 0,
-          }}
-        >
-          <Typography variant="h6" component="div" sx={{ fontWeight: "bold" }}>
-            Notifications
-          </Typography>
-          {!loading &&
-            (notifications || []).length > 0 &&
-            (notifications || []).some((n) => !n.isRead) && (
-              <Button
-                onClick={handleMarkAllRead}
-                size="small"
-                color="primary"
-                sx={{ textTransform: "none" }}
-              >
-                Mark All Read
-              </Button>
-            )}
-        </Box>
-        {loading && (
-          <Box
-            sx={{
-              display: "flex",
-              justifyContent: "center",
-              p: 2,
-              flexGrow: 1,
-            }}
-          >
-            <CircularProgress size={24} />
-          </Box>
+      <div className="flex shrink-0 items-center justify-between px-4 py-3">
+        <h2 className="text-base font-semibold text-ink">Notifications</h2>
+        {!loading && list.some((n) => !n.isRead) && (
+          <Button variant="ghost" size="sm" onClick={() => dispatch(markAllNotificationsAsRead())}>
+            Mark all read
+          </Button>
         )}
-        {error && (
-          <Typography color="error" sx={{ p: 2, flexGrow: 1 }}>
-            Error loading notifications.
-          </Typography>
-        )}
-        {!loading && !error && (notifications || []).length === 0 && (
-          <Typography
-            color="text.secondary"
-            sx={{ p: 2, textAlign: "center", flexGrow: 1 }}
-          >
-            No notifications yet.
-          </Typography>
-        )}
-        {!loading && (notifications || []).length > 0 && (
-          <List
-            dense
-            sx={{
-              width: "100%",
-              p: 0,
-              overflowY: "auto",
-              maxHeight: listMaxHeight,
-            }}
-          >
-            {(notifications || []).map((notification, index) => (
-              <React.Fragment key={notification._id}>
-                <ListItem
-                  button
-                  onClick={() =>
-                    dispatch(handleNotificationClick(notification, navigate))
-                  }
-                  sx={{
-                    bgcolor: notification.isRead
-                      ? "transparent"
-                      : "action.selected",
-                    py: 1.5,
-                    px: 2,
-                    borderBottom: (theme) =>
-                      index < (notifications || []).length - 1
-                        ? `1px solid ${theme.palette.divider}`
-                        : "none",
-                    "&:hover": {
-                      bgcolor: notification.isRead
-                        ? "action.hover"
-                        : "action.selected",
-                    },
-                  }}
-                >
-                  {notification.relatedUser?.avatar && (
-                    <ListItemAvatar sx={{ minWidth: 48 }}>
-                      <Avatar
-                        src={getAvatarUrl(notification.relatedUser.avatar)}
-                        alt={notification.relatedUser.username}
-                        sx={{ width: 32, height: 32 }}
-                      />
-                    </ListItemAvatar>
-                  )}
-                  {!notification.relatedUser?.avatar && (
-                    <ListItemAvatar sx={{ minWidth: 48 }}>
-                      <Avatar
-                        sx={{
-                          width: 32,
-                          height: 32,
-                          bgcolor: (theme) => theme.palette.primary.light,
-                        }}
-                      >
-                        {getNotificationIcon(notification.type)}
-                      </Avatar>
-                    </ListItemAvatar>
-                  )}
+      </div>
 
-                  <ListItemText
-                    primary={
-                      <Typography
-                        variant="body2"
-                        component="span"
-                        fontWeight={notification.isRead ? "normal" : "bold"}
-                      >
-                        {notification.content}{" "}
-                      </Typography>
-                    }
-                    secondary={
-                      <Typography variant="caption" color="text.secondary">
-                        {formatDistanceToNowStrict(
-                          new Date(notification.createdAt),
-                          { addSuffix: true }
-                        )}
-                      </Typography>
-                    }
-                  />
-                </ListItem>
-              </React.Fragment>
-            ))}
-          </List>
+      <div className="scroll-thin min-h-0 flex-1 overflow-y-auto border-t border-line">
+        {loading && list.length === 0 && (
+          <div className="grid place-items-center py-8 text-accent">
+            <Spinner />
+          </div>
         )}
-        {!loading && !error && (notifications || []).length > 0 && (
-          <Box
-            sx={{
-              display: "flex",
-              justifyContent: "center",
-              p: 1,
-              borderTop: (theme) => `1px solid ${theme.palette.divider}`,
-              flexShrink: 0,
-            }}
-          >
-            <Button
-              onClick={handleClearAll}
-              size="small"
-              color="error"
-              startIcon={<DeleteIcon fontSize="small" />}
-              sx={{ textTransform: "none" }}
+        {error && <p className="p-4 text-sm text-danger">Could not load notifications.</p>}
+        {!loading && !error && list.length === 0 && (
+          <EmptyState icon={<Bell size={22} />} title="You're all caught up">
+            New messages, requests and missed calls will show up here.
+          </EmptyState>
+        )}
+        {list.map((notification) => {
+          const request = openRequestFor(notification);
+          return (
+            <div
+              key={notification._id}
+              className={cn(
+                "border-b border-line/60 last:border-0",
+                !notification.isRead && "bg-accent/5",
+              )}
             >
-              Clear All
-            </Button>
-          </Box>
-        )}
-      </Box>
+              <button
+                type="button"
+                onClick={() => open_(notification)}
+                className="flex w-full items-start gap-3 px-4 py-3 text-left transition hover:bg-elevated"
+              >
+                {notification.relatedUser?.avatar ? (
+                  <Avatar
+                    src={notification.relatedUser.avatar}
+                    name={notification.relatedUser.username}
+                    size={36}
+                  />
+                ) : (
+                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-accent/10 text-accent">
+                    {iconFor(notification.type)}
+                  </span>
+                )}
+                <span className="min-w-0 flex-1">
+                  <span
+                    className={cn(
+                      "block text-sm leading-snug",
+                      notification.isRead ? "text-muted" : "font-semibold text-ink",
+                    )}
+                  >
+                    {notification.content}
+                  </span>
+                  <span className="mt-0.5 block text-xs text-faint">
+                    {formatDistanceToNowStrict(new Date(notification.createdAt), {
+                      addSuffix: true,
+                    })}
+                  </span>
+                </span>
+                {!notification.isRead && (
+                  <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-orange" />
+                )}
+              </button>
+              {request && (
+                <div className="flex gap-2 pb-3 pl-[64px] pr-4">
+                  <Button size="sm" onClick={() => dispatch(acceptFriendRequest(request._id))}>
+                    Accept
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => dispatch(declineFriendRequest(request._id))}>
+                    Decline
+                  </Button>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {!loading && list.length > 0 && (
+        <div className="shrink-0 border-t border-line p-2 text-center">
+          <Button variant="danger-soft" size="sm" onClick={handleClearAll} startIcon={<Trash2 size={14} />}>
+            Clear all
+          </Button>
+        </div>
+      )}
     </Popover>
   );
 };

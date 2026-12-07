@@ -1,6 +1,8 @@
-// backend/controllers/notificationController.js
 const Notification = require("../models/Notification");
-const { getIo } = require("../socketSetup");
+const PushSubscription = require("../models/PushSubscription");
+const { getVapidKeys } = require("../services/pushService");
+const { emitToUsers } = require("../socketSetup");
+const { isValidObjectId } = require("../utils/validation");
 
 const getNotifications = async (req, res) => {
   const notifications = await Notification.find({ recipient: req.user._id })
@@ -14,9 +16,12 @@ const markAsRead = async (req, res) => {
   const { notificationId } = req.params;
   const userId = req.user._id;
 
-  let query = { recipient: userId, isRead: false };
+  const query = { recipient: userId, isRead: false };
 
   if (notificationId) {
+    if (!isValidObjectId(notificationId)) {
+      return res.status(400).json({ message: "Invalid notification id" });
+    }
     query._id = notificationId;
   }
 
@@ -24,9 +29,7 @@ const markAsRead = async (req, res) => {
     $set: { isRead: true },
   });
 
-  // Emit socket event to update other clients
-  const io = getIo();
-  io.to(userId.toString()).emit("notificationsMarkedAsRead", {
+  emitToUsers([userId], "notificationsMarkedAsRead", {
     notificationId: notificationId || null,
     updatedCount: result.modifiedCount,
   });
@@ -36,20 +39,58 @@ const markAsRead = async (req, res) => {
     updatedCount: result.modifiedCount,
   });
 };
-const deleteAllNotifications = async (req, res) => {
-  const userId = req.user._id;
 
-  try {
-    await Notification.deleteMany({ recipient: userId });
-    res.status(200).json({ message: "All notifications deleted" });
-  } catch (error) {
-    console.error("Error deleting notifications:", error);
-    res.status(500).json({ message: "Server Error: " + error.message });
+const deleteAllNotifications = async (req, res) => {
+  await Notification.deleteMany({ recipient: req.user._id });
+  res.status(200).json({ message: "All notifications deleted" });
+};
+
+const getVapidPublicKey = async (_req, res) => {
+  const { publicKey } = getVapidKeys();
+  res.json({ publicKey });
+};
+
+const subscribePush = async (req, res) => {
+  const { endpoint, keys } = req.body || {};
+  if (
+    typeof endpoint !== "string" ||
+    !endpoint.startsWith("https://") ||
+    !keys ||
+    typeof keys.p256dh !== "string" ||
+    typeof keys.auth !== "string"
+  ) {
+    return res.status(400).json({ message: "Invalid push subscription payload" });
   }
+
+  await PushSubscription.findOneAndUpdate(
+    { user: req.user._id, endpoint },
+    {
+      user: req.user._id,
+      endpoint,
+      keys: { p256dh: keys.p256dh, auth: keys.auth },
+      userAgent: (req.headers["user-agent"] || "").slice(0, 300),
+    },
+    { upsert: true, new: true },
+  );
+
+  res.status(201).json({ subscribed: true });
+};
+
+const unsubscribePush = async (req, res) => {
+  const endpoint = req.body?.endpoint;
+  if (typeof endpoint === "string" && endpoint) {
+    await PushSubscription.deleteOne({ user: req.user._id, endpoint });
+  } else {
+    await PushSubscription.deleteMany({ user: req.user._id });
+  }
+  res.json({ subscribed: false });
 };
 
 module.exports = {
   getNotifications,
   markAsRead,
   deleteAllNotifications,
+  getVapidPublicKey,
+  subscribePush,
+  unsubscribePush,
 };

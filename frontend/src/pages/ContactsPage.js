@@ -1,537 +1,469 @@
-// frontend/src/pages/ContactsPage.js
-import React, { useEffect, useState, useCallback } from "react";
-import { useSelector, useDispatch } from "react-redux";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useDispatch, useSelector } from "react-redux";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { formatDistanceToNowStrict } from "date-fns";
 import {
-  Container,
-  Paper,
-  Typography,
-  Box,
-  List,
-  ListItem,
-  ListItemAvatar,
+  Ban,
+  Check,
+  Clock,
+  Inbox,
+  MessageCircle,
+  MoreVertical,
+  Phone,
+  Search,
+  ShieldOff,
+  UserMinus,
+  UserPlus,
+  Users,
+  Video,
+  X,
+} from "lucide-react";
+import {
   Avatar,
-  ListItemText,
   Button,
-  Divider,
-  Tabs,
-  Tab,
-  TextField,
-  CircularProgress,
+  ConfirmDialog,
+  EmptyState,
   IconButton,
-  Tooltip,
-  Alert,
-  Badge,
-} from "@mui/material";
-import PersonAddIcon from "@mui/icons-material/PersonAdd";
-import CheckIcon from "@mui/icons-material/Check";
-import CloseIcon from "@mui/icons-material/Close";
-import ChatIcon from "@mui/icons-material/Chat";
-import CallIcon from "@mui/icons-material/Call";
-import DeleteIcon from "@mui/icons-material/Delete";
-import SearchIcon from "@mui/icons-material/Search";
-import { styled } from "@mui/material/styles";
+  Input,
+  Menu,
+  MenuItem,
+  PageBody,
+  PageCard,
+  PageHeader,
+  Spinner,
+  Tabs,
+} from "../components/ui";
 import {
+  acceptFriendRequest,
+  cancelFriendRequest,
+  declineFriendRequest,
   fetchFriends,
   fetchPendingRequests,
+  fetchSentRequests,
   sendFriendRequest,
-  acceptFriendRequest,
-  declineOrCancelFriendRequest,
   unfriendUser,
 } from "../redux/actions/friendRequestActions";
-import { getAllUsers } from "../redux/actions/userActions";
-import {
-  accessOrCreateConversation,
-  setActiveConversation,
-} from "../redux/actions/chatActions";
+import { blockUser, fetchBlockedUsers, searchPeople, unblockUser } from "../redux/actions/userActions";
+import { accessOrCreateConversation, setActiveConversation } from "../redux/actions/chatActions";
 import { initiateCallAction } from "../redux/actions/callActions";
-import { useNavigate } from "react-router-dom";
-import _debounce from "lodash/debounce";
-import getAvatarUrl from "../utils/avatarUtils";
+import { CLEAR_PEOPLE_SEARCH } from "../redux/types";
 
-const StyledBadge = styled(Badge)(({ theme, isonline }) => ({
-  "& .MuiBadge-badge": {
-    width: 10,
-    height: 10,
-    borderRadius: "50%",
-    boxShadow: `0 0 0 2px ${theme.palette.background.paper}`,
-    backgroundColor: isonline
-      ? theme.palette.success.main
-      : theme.palette.error.main, // Green for online, Red for offline
-    color: isonline ? theme.palette.success.main : theme.palette.error.main,
-    "&::after": {
-      // Optional ripple animation for online
-      position: "absolute",
-      top: 0,
-      left: 0,
-      width: "100%",
-      height: "100%",
-      borderRadius: "50%",
-      animation: isonline ? "ripple 1.2s infinite ease-in-out" : "none",
-      border: "1px solid currentColor",
-      content: '""',
-    },
-  },
-  // Animation definition (needed if animation is used)
-  "@keyframes ripple": {
-    "0%": { transform: "scale(.8)", opacity: 1 },
-    "100%": { transform: "scale(2.4)", opacity: 0 },
-  },
-}));
+const TABS = ["friends", "requests", "find", "blocked"];
 
-const formatLastSeen = (lastSeenDate) => {
-  if (!lastSeenDate) return "Offline";
-  // Use formatDistanceToNowStrict if you prefer "X minutes ago"
-  // return `Last seen: ${formatDistanceToNowStrict(new Date(lastSeenDate), { addSuffix: true })}`;
-  // Or just time
-  // return `Last seen: ${new Date(lastSeenDate).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
-  return "Offline";
-};
+const fullName = (person) => `${person?.firstName || ""} ${person?.lastName || ""}`.trim();
+
+const ago = (date) => (date ? formatDistanceToNowStrict(new Date(date), { addSuffix: true }) : "");
+
+const Grid = ({ children }) => (
+  <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">{children}</ul>
+);
+
+// One person as a card: who they are on top, what you can do underneath.
+const PersonCard = ({ person, presence, note, corner, children }) => (
+  <li className="flex animate-fade-in flex-col gap-4 rounded-3xl bg-elevated p-4">
+    <div className="flex items-start gap-3">
+      <Avatar src={person?.avatar} name={person?.username} presence={presence} size={52} />
+      <div className="min-w-0 flex-1 pt-0.5">
+        <p className="truncate font-bold text-ink">{person?.username || "Unknown user"}</p>
+        {fullName(person) && fullName(person) !== person?.username && (
+          <p className="truncate text-[13px] text-muted">{fullName(person)}</p>
+        )}
+        <p className="truncate text-xs text-faint">{note}</p>
+      </div>
+      {corner}
+    </div>
+    <div className="flex items-center gap-2">{children}</div>
+  </li>
+);
+
+const SectionTitle = ({ children, count }) => (
+  <h2 className="mb-3 flex items-center gap-2 text-sm font-bold text-ink">
+    {children}
+    <span className="rounded-full bg-elevated px-2 py-0.5 text-xs text-muted">{count}</span>
+  </h2>
+);
 
 const ContactsPage = () => {
   const dispatch = useDispatch();
   const navigate = useNavigate();
-  const { user: currentUser, isAuthenticated } = useSelector(
-    (state) => state.auth
-  );
-  const {
-    friends,
-    pendingRequests,
-    users: searchedUsers,
-    loading: usersLoading,
-    error: usersError,
-  } = useSelector((state) => state.users);
-  const friendRequestState = useSelector((state) => state.friendRequests); // If you have a separate reducer for FR state
+  const [params, setParams] = useSearchParams();
 
-  const [tabIndex, setTabIndex] = useState(0);
-  const [searchTerm, setSearchTerm] = useState("");
-  const [searchAttempted, setSearchAttempted] = useState(false); // To show "No users found" only after a search
-
-  // Memoized debounced search function
-  const debouncedSearch = useCallback(
-    _debounce((keyword) => {
-      if (keyword.trim() !== "") {
-        dispatch(getAllUsers(keyword));
-        setSearchAttempted(true);
-      } else {
-        dispatch({ type: "GET_USERS_SUCCESS", payload: [] });
-        setSearchAttempted(false);
-      }
-    }, 500),
-    [dispatch]
+  const currentUser = useSelector((s) => s.auth.user);
+  const { friends, pendingRequests, sentRequests, blockedProfiles, blockedUsers, search } = useSelector(
+    (s) => s.users,
   );
 
-  useEffect(() => {
-    if (isAuthenticated) {
-      dispatch(fetchFriends());
-      dispatch(fetchPendingRequests());
-    }
-  }, [dispatch, isAuthenticated]);
+  const requested = params.get("tab");
+  const tab = TABS.includes(requested) ? requested : "friends";
+  const setTab = (value) => setParams(value === "friends" ? {} : { tab: value }, { replace: true });
+
+  const [filter, setFilter] = useState("");
+  const [keyword, setKeyword] = useState("");
+  const [busy, setBusy] = useState(null); // id of the card whose action is running
+  const [confirm, setConfirm] = useState(null);
+  const [menu, setMenu] = useState(null); // { anchor, friend }
 
   useEffect(() => {
-    debouncedSearch(searchTerm);
-    return () => {
-      debouncedSearch.cancel();
-    };
-  }, [searchTerm, debouncedSearch]);
+    dispatch(fetchFriends());
+    dispatch(fetchPendingRequests());
+    dispatch(fetchSentRequests());
+    dispatch(fetchBlockedUsers());
+    return () => dispatch({ type: CLEAR_PEOPLE_SEARCH });
+  }, [dispatch]);
 
-  const handleTabChange = (event, newValue) => {
-    setTabIndex(newValue);
-    if (newValue !== 2) {
-      setSearchTerm("");
-      setSearchAttempted(false);
-      dispatch({ type: "GET_USERS_SUCCESS", payload: [] });
+  // Search as you type, after a short pause.
+  useEffect(() => {
+    const term = keyword.trim();
+    if (!term) {
+      dispatch({ type: CLEAR_PEOPLE_SEARCH });
+      return undefined;
     }
-  };
+    const id = setTimeout(() => dispatch(searchPeople(term)), 400);
+    return () => clearTimeout(id);
+  }, [keyword, dispatch]);
 
-  const handleSendRequest = (receiverId) => {
-    dispatch(sendFriendRequest(receiverId))
-      .then(() => {
-        if (searchTerm) dispatch(getAllUsers(searchTerm));
-        dispatch(fetchPendingRequests());
-      })
-      .catch((err) => console.error("Failed to send friend request", err));
-  };
-
-  const handleAcceptRequest = (requestId) => {
-    dispatch(acceptFriendRequest(requestId));
-  };
-
-  const handleDeclineRequest = (requestId) => {
-    dispatch(declineOrCancelFriendRequest(requestId));
-  };
-
-  const handleUnfriend = (friendId) => {
-    if (window.confirm("Are you sure you want to unfriend this user?")) {
-      dispatch(unfriendUser(friendId));
-    }
-  };
-
-  const handleStartChat = async (friend) => {
-    // Ensure `accessOrCreateConversation` returns the conversation object or a promise that resolves to it
+  const run = async (id, action) => {
+    setBusy(id);
     try {
-      const conversation = await dispatch(
-        accessOrCreateConversation(friend._id)
-      );
-      if (conversation && conversation._id) {
-        // Check if conversation is valid
-        // setActiveConversation should handle joining socket room and fetching messages
+      await dispatch(action);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const startChat = useCallback(
+    async (friend) => {
+      const conversation = await dispatch(accessOrCreateConversation(friend._id));
+      if (conversation?._id) {
         dispatch(setActiveConversation(conversation));
         navigate("/chat");
-      } else {
-        console.error("Failed to access or create conversation.");
-        // Handle error, e.g., show a notification
       }
-    } catch (error) {
-      console.error("Error starting chat:", error);
-    }
-  };
-
-  const handleInitiateCall = (friend) => {
-    dispatch(initiateCallAction(friend, currentUser));
-    navigate("/chat"); // Navigate to chat page where call UI will be handled
-  };
-
-  // Filter out users who are already friends or have pending requests with the current user from search results
-  const getFilteredSearchedUsers = useCallback(() => {
-    // Memoize this filtering logic
-    if (!searchedUsers || !currentUser || !friends || !pendingRequests)
-      return [];
-    const currentUserStringId = currentUser._id.toString();
-    const friendIds = new Set(friends.map((f) => f._id.toString()));
-    const pendingUserIds = new Set(
-      pendingRequests
-        .map((p) => {
-          if (p.sender?._id.toString() === currentUserStringId)
-            return p.receiver?._id.toString();
-          if (p.receiver?._id.toString() === currentUserStringId)
-            return p.sender?._id.toString();
-          return null;
-        })
-        .filter(Boolean)
-    );
-
-    return searchedUsers.filter(
-      (user) =>
-        user._id.toString() !== currentUserStringId &&
-        !friendIds.has(user._id.toString()) &&
-        !pendingUserIds.has(user._id.toString())
-    );
-  }, [searchedUsers, currentUser, friends, pendingRequests]);
-
-  const finalSearchedUsers = getFilteredSearchedUsers();
-
-  const renderPendingRequests = () => (
-    <List dense sx={{ width: "100%", bgcolor: "background.paper", p: 0 }}>
-      {friendRequestState?.loading && (
-        <CircularProgress sx={{ display: "block", margin: "20px auto" }} />
-      )}
-      {!friendRequestState?.loading && pendingRequests.length === 0 && (
-        <Typography sx={{ p: 2, textAlign: "center" }}>
-          No pending requests.
-        </Typography>
-      )}
-
-      {pendingRequests
-        .filter(
-          (req) =>
-            req.receiver._id === currentUser._id && req.status === "pending"
-        )
-        .map((req) => (
-          <ListItem
-            key={req._id}
-            divider
-            secondaryAction={
-              <Box>
-                <Tooltip title="Accept Request">
-                  <IconButton
-                    size="small"
-                    variant="contained"
-                    color="success"
-                    onClick={() => handleAcceptRequest(req._id)}
-                    sx={{ mr: 1 }}
-                  >
-                    <CheckIcon />
-                  </IconButton>
-                </Tooltip>
-                <Tooltip title="Decline Request">
-                  <IconButton
-                    size="small"
-                    variant="outlined"
-                    color="error"
-                    onClick={() => handleDeclineRequest(req._id)}
-                  >
-                    <CloseIcon />
-                  </IconButton>
-                </Tooltip>
-              </Box>
-            }
-          >
-            <ListItemAvatar>
-              <Avatar
-                src={getAvatarUrl(req.sender?.avatar)}
-                alt={req.sender?.username}
-                sx={{ width: 40, height: 40 }}
-              />{" "}
-              {/* Use getAvatarUrl */}
-            </ListItemAvatar>
-            <ListItemText
-              primary={req.sender.username}
-              secondary="Wants to be your friend"
-            />
-          </ListItem>
-        ))}
-      {pendingRequests
-        .filter(
-          (req) =>
-            req.sender._id === currentUser._id && req.status === "pending"
-        )
-        .map((req) => (
-          <ListItem
-            key={req._id}
-            divider
-            secondaryAction={
-              <Button
-                size="small"
-                variant="outlined"
-                color="warning"
-                onClick={() => handleDeclineRequest(req._id)}
-              >
-                Cancel Request
-              </Button>
-            }
-          >
-            <ListItemAvatar>
-              <Avatar
-                src={getAvatarUrl(req.receiver?.avatar)}
-                alt={req.receiver?.username}
-                sx={{ width: 40, height: 40 }}
-              />
-            </ListItemAvatar>
-            <ListItemText
-              primary={req.receiver.username}
-              secondary="Request sent"
-            />
-          </ListItem>
-        ))}
-    </List>
+    },
+    [dispatch, navigate],
   );
 
-  const renderFriendsList = () => (
-    <List dense sx={{ width: "100%", bgcolor: "background.paper", p: 0 }}>
-      {/* ... (same as before) ... */}
-      {usersLoading && (friends || []).length === 0 && (
-        <Box sx={{ display: "flex", justifyContent: "center", p: 2 }}>
-          <CircularProgress size={24} />
-        </Box>
-      )}
-      {!usersLoading && (!friends || []).length === 0 && (
-        <Typography sx={{ p: 2, textAlign: "center", color: "text.secondary" }}>
-          No friends yet. Find some!
-        </Typography>
-      )}
-      {(friends || []).map((friend) => {
-        const friendOnlineInfo = (searchedUsers || []).find(
-          (u) => u._id === friend._id
-        );
-        const isOnline = friendOnlineInfo
-          ? friendOnlineInfo.online || false
-          : friend.online || false;
+  const call = (friend, type) => dispatch(initiateCallAction(friend, currentUser, type));
 
-        return (
-          <ListItem
-            key={friend._id}
-            divider
-            sx={{
-              py: 1.5,
-              px: 2,
-              "&:hover": { bgcolor: "action.hover" },
-            }}
-            secondaryAction={
-              <Box>
-                <Tooltip title="Chat">
-                  <IconButton
-                    edge="end"
-                    color="primary"
-                    onClick={() => handleStartChat(friend)}
-                    size="small"
-                  >
-                    <ChatIcon fontSize="small" />
-                  </IconButton>
-                </Tooltip>
-                <Tooltip title="Call">
-                  <IconButton
-                    edge="end"
-                    color="primary"
-                    onClick={() => handleInitiateCall(friend)}
-                    size="small"
-                    sx={{ ml: 1 }}
-                  >
-                    <CallIcon fontSize="small" />
-                  </IconButton>
-                </Tooltip>
-                <Tooltip title="Unfriend">
-                  <IconButton
-                    edge="end"
-                    color="error"
-                    onClick={() => handleUnfriend(friend._id)}
-                    size="small"
-                    sx={{ ml: 1 }}
-                  >
-                    <DeleteIcon fontSize="small" />
-                  </IconButton>
-                </Tooltip>
-              </Box>
-            }
-          >
-            <ListItemAvatar sx={{ minWidth: 48 }}>
-              <StyledBadge
-                overlap="circular"
-                anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
-                variant="dot"
-                isonline={isOnline ? 1 : 0}
-              >
-                <Avatar
-                  src={getAvatarUrl(friend.avatar)}
-                  alt={friend.username}
-                  sx={{ width: 40, height: 40 }}
-                />{" "}
-              </StyledBadge>
-            </ListItemAvatar>
-            <ListItemText
-              primary={friend.username}
-              secondary={isOnline ? "Online" : formatLastSeen(friend.lastSeen)} // Show "Online" or Last Seen
-            />
-          </ListItem>
-        );
-      })}
-    </List>
+  const askRemove = (friend) =>
+    setConfirm({
+      title: `Remove ${friend.username}?`,
+      message: "You will no longer be friends. Your chat history stays.",
+      label: "Remove",
+      run: () => dispatch(unfriendUser(friend._id)),
+    });
+
+  const askBlock = (person) =>
+    setConfirm({
+      title: `Block ${person.username}?`,
+      message: "They won't be able to message you, call you or send requests. You can unblock them later.",
+      label: "Block",
+      run: () => dispatch(blockUser(person._id)),
+    });
+
+  const friendList = useMemo(() => {
+    const term = filter.trim().toLowerCase();
+    return (friends || [])
+      .filter((f) => !term || `${f.username} ${fullName(f)}`.toLowerCase().includes(term))
+      .sort((a, b) => Number(b.online) - Number(a.online) || a.username.localeCompare(b.username));
+  }, [friends, filter]);
+
+  const onlineCount = (friends || []).filter((f) => f.online).length;
+  const received = pendingRequests || [];
+
+  // How I am related to someone in the search results.
+  const relationOf = (person) => {
+    if (blockedUsers.includes(person._id)) return { type: "blocked" };
+    if ((friends || []).some((f) => f._id === person._id)) return { type: "friend" };
+    const incoming = received.find((r) => r.sender?._id === person._id);
+    if (incoming) return { type: "incoming", request: incoming };
+    const outgoing = sentRequests.find((r) => r.receiver?._id === person._id);
+    if (outgoing) return { type: "outgoing", request: outgoing };
+    return { type: "none" };
+  };
+
+  const incomingButtons = (request) => (
+    <>
+      <Button
+        size="sm"
+        className="flex-1"
+        loading={busy === request._id}
+        startIcon={<Check size={15} />}
+        onClick={() => run(request._id, acceptFriendRequest(request._id))}
+      >
+        Accept
+      </Button>
+      <Button
+        size="sm"
+        variant="outline"
+        className="flex-1 bg-surface"
+        disabled={busy === request._id}
+        startIcon={<X size={15} />}
+        onClick={() => run(request._id, declineFriendRequest(request._id))}
+      >
+        Decline
+      </Button>
+    </>
   );
 
-  const renderFindFriends = () => (
-    <Box sx={{ p: 2, bgcolor: "background.paper" }}>
-      {" "}
-      <TextField
-        fullWidth
-        label="Search by username or email"
-        variant="outlined"
-        size="small"
-        value={searchTerm}
-        onChange={(e) => setSearchTerm(e.target.value)}
-        sx={{ mb: 2 }}
-        InputProps={{
-          endAdornment: (
-            <IconButton
-              onClick={() => debouncedSearch(searchTerm)}
-              size="small"
-            >
-              <SearchIcon />
-            </IconButton>
-          ),
-        }}
-      />
-      {usersError && (
-        <Alert severity="error" sx={{ mb: 2 }}>
-          {usersError}
-        </Alert>
-      )}
-      {usersLoading && (
-        <Box sx={{ display: "flex", justifyContent: "center", p: 2 }}>
-          <CircularProgress size={24} />
-        </Box>
-      )}
-      {!usersLoading &&
-        searchTerm.trim() !== "" &&
-        searchAttempted &&
-        finalSearchedUsers.length === 0 && (
-          <Typography
-            sx={{ textAlign: "center", color: "text.secondary", mt: 2 }}
+  const cancelButton = (request) => (
+    <Button
+      size="sm"
+      variant="outline"
+      className="flex-1 bg-surface"
+      loading={busy === request._id}
+      startIcon={<X size={15} />}
+      onClick={() => run(request._id, cancelFriendRequest(request._id))}
+    >
+      Cancel request
+    </Button>
+  );
+
+  const resultCard = (person) => {
+    const relation = relationOf(person);
+    const note = {
+      blocked: "Blocked",
+      friend: "Already your friend",
+      incoming: "Sent you a friend request",
+      outgoing: "Waiting for a reply",
+      none: person.status?.text || (person.online ? "Online" : "Offline"),
+    }[relation.type];
+
+    return (
+      <PersonCard key={person._id} person={person} presence={person.online ? "online" : "offline"} note={note}>
+        {relation.type === "none" && (
+          <Button
+            size="sm"
+            className="flex-1"
+            loading={busy === person._id}
+            startIcon={<UserPlus size={15} />}
+            onClick={() => run(person._id, sendFriendRequest(person._id))}
           >
-            No users found matching your search.
-          </Typography>
+            Add friend
+          </Button>
         )}
-      <List dense sx={{ width: "100%", bgcolor: "background.paper", p: 0 }}>
-        {" "}
-        {(finalSearchedUsers || []).map((user) => {
-          const userOnlineInfo = (searchedUsers || []).find(
-            (u) => u._id === user._id
-          );
-          const isOnline = userOnlineInfo
-            ? userOnlineInfo.online || false
-            : user.online || false;
-
-          return (
-            <ListItem
-              key={user._id}
-              divider
-              sx={{ py: 1.5, px: 2, "&:hover": { bgcolor: "action.hover" } }}
-              secondaryAction={
-                <Button
-                  variant="contained"
-                  size="small"
-                  startIcon={<PersonAddIcon fontSize="small" />}
-                  onClick={() => handleSendRequest(user._id)}
-                >
-                  Add Friend
-                </Button>
-              }
-            >
-              <ListItemAvatar sx={{ minWidth: 48 }}>
-                <StyledBadge
-                  overlap="circular"
-                  anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
-                  variant="dot"
-                  isonline={isOnline ? 1 : 0}
-                >
-                  <Avatar
-                    src={getAvatarUrl(user.avatar)}
-                    alt={user.username}
-                    sx={{ width: 40, height: 40 }}
-                  />{" "}
-                </StyledBadge>
-              </ListItemAvatar>
-              <ListItemText primary={user.username} secondary={user.email} />
-            </ListItem>
-          );
-        })}
-      </List>
-    </Box>
-  );
+        {relation.type === "incoming" && incomingButtons(relation.request)}
+        {relation.type === "outgoing" && cancelButton(relation.request)}
+        {relation.type === "friend" && (
+          <Button size="sm" variant="soft" className="flex-1" startIcon={<MessageCircle size={15} />} onClick={() => startChat(person)}>
+            Message
+          </Button>
+        )}
+        {relation.type === "blocked" && (
+          <Button size="sm" variant="outline" className="flex-1 bg-surface" onClick={() => dispatch(unblockUser(person._id))}>
+            Unblock
+          </Button>
+        )}
+      </PersonCard>
+    );
+  };
 
   return (
-    <Container maxWidth="md" sx={{ mt: 4, mb: 4, borderRadius: "0px" }}>
-      <Paper
-        elevation={0}
-        sx={{
-          borderRadius: (theme) => theme.shape.borderRadius,
-          borderRadius: "0px",
-        }}
-      >
-        {" "}
+    <PageCard>
+      <PageBody>
+        <PageHeader
+          title="People"
+          subtitle={`${friends?.length || 0} friends · ${onlineCount} online`}
+          actions={
+            tab !== "find" && (
+              <Button startIcon={<UserPlus size={17} />} onClick={() => setTab("find")}>
+                Add friend
+              </Button>
+            )
+          }
+        />
+
         <Tabs
-          value={tabIndex}
-          onChange={handleTabChange}
-          centered
-          variant="fullWidth"
-          indicatorColor="primary"
-          textColor="primary"
-          sx={{ borderBottom: (theme) => `1px solid ${theme.palette.divider}` }}
-        >
-          <Tab label={`My Friends (${friends?.length || 0})`} />
-          <Tab
-            label={`Requests (${
-              (pendingRequests || []).filter((p) => p.status === "pending")
-                .length || 0
-            })`}
-          />
-          <Tab label="Find People" />
-        </Tabs>
-        <Box sx={{ width: "100%" }}>
-          {tabIndex === 0 && renderFriendsList()}
-          {tabIndex === 1 && renderPendingRequests()}
-          {tabIndex === 2 && renderFindFriends()}
-        </Box>
-      </Paper>
-    </Container>
+          className="mb-6"
+          value={tab}
+          onChange={setTab}
+          tabs={[
+            { value: "friends", label: "Friends", icon: <Users size={16} className="hidden sm:block" /> },
+            { value: "requests", label: "Requests", badge: received.length, icon: <Inbox size={16} className="hidden sm:block" /> },
+            { value: "find", label: "Find", icon: <Search size={16} className="hidden sm:block" /> },
+            { value: "blocked", label: "Blocked", icon: <Ban size={16} className="hidden sm:block" /> },
+          ]}
+        />
+
+        {tab === "friends" && (
+          <>
+            {/* New requests are surfaced here too, so they are not missed. */}
+            {received.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setTab("requests")}
+                className="mb-4 flex w-full items-center gap-3 rounded-2xl bg-orange/10 px-4 py-3 text-left transition hover:bg-orange/15"
+              >
+                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-orange text-white">
+                  <UserPlus size={17} />
+                </span>
+                <span className="flex-1 text-sm font-semibold text-ink">
+                  {received.length === 1
+                    ? `${received[0].sender?.username} wants to be your friend`
+                    : `${received.length} people want to be your friend`}
+                </span>
+                <span className="text-sm font-semibold text-orange">Review</span>
+              </button>
+            )}
+
+            {(friends || []).length === 0 ? (
+              <EmptyState icon={<UserPlus size={24} />} title="No friends yet">
+                Press “Add friend” to search by name, email or mobile number.
+              </EmptyState>
+            ) : (
+              <>
+                <Input
+                  placeholder="Search your friends"
+                  aria-label="Search your friends"
+                  startIcon={<Search size={17} />}
+                  value={filter}
+                  onChange={(e) => setFilter(e.target.value)}
+                  wrapperClassName="mb-4"
+                />
+                {friendList.length === 0 ? (
+                  <EmptyState icon={<Search size={24} />} title="No friend matches that" />
+                ) : (
+                  <Grid>
+                    {friendList.map((friend) => (
+                      <PersonCard
+                        key={friend._id}
+                        person={friend}
+                        presence={friend.online ? "online" : "offline"}
+                        note={friend.status?.text || (friend.online ? "Online" : friend.lastSeen ? `Seen ${ago(friend.lastSeen)}` : "Offline")}
+                        corner={
+                          <IconButton
+                            size="sm"
+                            label={`More options for ${friend.username}`}
+                            onClick={(e) => setMenu({ anchor: e.currentTarget, friend })}
+                          >
+                            <MoreVertical size={17} />
+                          </IconButton>
+                        }
+                      >
+                        <Button size="sm" className="flex-1" startIcon={<MessageCircle size={15} />} onClick={() => startChat(friend)}>
+                          Message
+                        </Button>
+                        <IconButton size="sm" label="Voice call" className="bg-surface !text-accent" onClick={() => call(friend, "audio")}>
+                          <Phone size={16} />
+                        </IconButton>
+                        <IconButton size="sm" label="Video call" className="bg-surface !text-accent" onClick={() => call(friend, "video")}>
+                          <Video size={16} />
+                        </IconButton>
+                      </PersonCard>
+                    ))}
+                  </Grid>
+                )}
+              </>
+            )}
+          </>
+        )}
+
+        {tab === "requests" && (
+          <div className="flex flex-col gap-8">
+            <section>
+              <SectionTitle count={received.length}>Received</SectionTitle>
+              {received.length === 0 ? (
+                <p className="rounded-2xl bg-elevated px-4 py-5 text-sm text-muted">
+                  No new requests. When someone adds you, it shows up here.
+                </p>
+              ) : (
+                <Grid>
+                  {received.map((request) => (
+                    <PersonCard key={request._id} person={request.sender} note={ago(request.createdAt)}>
+                      {incomingButtons(request)}
+                    </PersonCard>
+                  ))}
+                </Grid>
+              )}
+            </section>
+
+            <section>
+              <SectionTitle count={sentRequests.length}>Sent</SectionTitle>
+              {sentRequests.length === 0 ? (
+                <p className="rounded-2xl bg-elevated px-4 py-5 text-sm text-muted">
+                  You have no requests waiting for an answer.
+                </p>
+              ) : (
+                <Grid>
+                  {sentRequests.map((request) => (
+                    <PersonCard
+                      key={request._id}
+                      person={request.receiver}
+                      note={`Sent ${ago(request.createdAt)}`}
+                      corner={<Clock size={16} className="mt-1 text-faint" />}
+                    >
+                      {cancelButton(request)}
+                    </PersonCard>
+                  ))}
+                </Grid>
+              )}
+            </section>
+          </div>
+        )}
+
+        {tab === "find" && (
+          <>
+            <Input
+              autoFocus
+              placeholder="Name, username, email or full mobile number"
+              aria-label="Find people"
+              startIcon={<Search size={17} />}
+              endAdornment={search.loading ? <Spinner size={16} className="mr-2 text-accent" /> : null}
+              value={keyword}
+              onChange={(e) => setKeyword(e.target.value)}
+              wrapperClassName="mb-4"
+            />
+            {!keyword.trim() ? (
+              <EmptyState icon={<Search size={24} />} title="Find someone">
+                Type a name or email. A mobile number has to be typed in full, with country code.
+              </EmptyState>
+            ) : search.results.length > 0 ? (
+              <Grid>{search.results.map(resultCard)}</Grid>
+            ) : (
+              !search.loading &&
+              search.keyword === keyword.trim() && (
+                <EmptyState icon={<Search size={24} />} title="Nobody found">
+                  Check the spelling or try their email address.
+                </EmptyState>
+              )
+            )}
+          </>
+        )}
+
+        {tab === "blocked" &&
+          (blockedProfiles.length === 0 ? (
+            <EmptyState icon={<ShieldOff size={24} />} title="Nobody is blocked">
+              People you block can't message you, call you or send requests.
+            </EmptyState>
+          ) : (
+            <Grid>
+              {blockedProfiles.map((person) => (
+                <PersonCard key={person._id} person={person} note="Blocked">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="flex-1 bg-surface"
+                    loading={busy === person._id}
+                    onClick={() => run(person._id, unblockUser(person._id))}
+                  >
+                    Unblock
+                  </Button>
+                </PersonCard>
+              ))}
+            </Grid>
+          ))}
+      </PageBody>
+
+      <Menu open={Boolean(menu)} anchorEl={menu?.anchor} onClose={() => setMenu(null)} placement="bottom-end">
+        <MenuItem icon={<UserMinus size={17} />} onClick={() => askRemove(menu.friend)}>
+          Remove friend
+        </MenuItem>
+        <MenuItem icon={<Ban size={17} />} danger onClick={() => askBlock(menu.friend)}>
+          Block
+        </MenuItem>
+      </Menu>
+
+      <ConfirmDialog confirm={confirm} onClose={() => setConfirm(null)} />
+    </PageCard>
   );
 };
 

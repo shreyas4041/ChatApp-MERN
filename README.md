@@ -1,4 +1,4 @@
-# Chat App
+# Skype Clone
 
 A full-stack real-time messaging and WebRTC audio/video calling web application built with React, Node.js, Express, MongoDB, and Socket.IO.
 
@@ -7,6 +7,17 @@ A full-stack real-time messaging and WebRTC audio/video calling web application 
 ![MongoDB](https://img.shields.io/badge/MongoDB-Mongoose-47A248?style=flat-square&logo=mongodb&logoColor=white)
 ![Socket.IO](https://img.shields.io/badge/Socket.IO-4.6-010101?style=flat-square&logo=socket.io&logoColor=white)
 ![WebRTC](https://img.shields.io/badge/WebRTC-Audio%2FVideo-FF6F00?style=flat-square&logo=webrtc&logoColor=white)
+
+---
+
+## Demo & Live Link
+
+- **Live Demo:** `[Add your deployed URL here](https://your-live-app-url.com)`
+
+<!-- Replace the placeholders below with your actual GIF or screenshots before publishing -->
+| Chat & Messaging | Audio / Video Calling |
+| :---: | :---: |
+| ![Chat Demo](./docs/screenshots/chat-demo.gif) | ![Video Call Demo](./docs/screenshots/call-demo.png) |
 
 ---
 
@@ -66,8 +77,8 @@ flowchart LR
 ### 1. Clone the repository
 
 ```bash
-git clone https://github.com/sbhuva23/ChatApp-MERN.git
-cd ChatApp-MERN
+git clone https://github.com/sbhuva23/Skype_Clone-final.git
+cd Skype_Clone-final
 ```
 
 ### 2. Install dependencies
@@ -90,7 +101,7 @@ Create `backend/.env`:
 
 ```env
 PORT=8080
-MONGO_URI=mongodb://localhost:27017/ChatApp-MERN
+MONGO_URI=mongodb://localhost:27017/skype_clone
 JWT_SECRET=your_super_secret_jwt_key
 JWT_EXPIRES_IN=7d
 FRONTEND_URL=http://localhost:3000

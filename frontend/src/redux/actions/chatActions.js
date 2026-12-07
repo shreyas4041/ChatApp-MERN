@@ -4,7 +4,6 @@ import {
   sendMessageSocket,
 } from "../../services/socketService";
 import {
-  SET_ACTIVE_CHAT,
   GET_MESSAGES_SUCCESS,
   GET_MESSAGES_FAIL,
   RECEIVE_MESSAGE,
@@ -32,43 +31,17 @@ import {
   UPDATE_MESSAGE_SUCCESS,
   ADD_REACTION_SUCCESS,
   REMOVE_REACTION_SUCCESS,
+  UPDATE_CONVERSATION_SUCCESS,
+  FETCH_SHARED_MEDIA_SUCCESS,
 } from "../types";
 import { toast } from "react-toastify";
 
-export const setActiveChat = (user) => (dispatch) => {
-  dispatch({
-    type: SET_ACTIVE_CHAT,
-    payload: user, // user object
-  });
-  if (user) {
-    dispatch(getMessages(user._id));
-  }
-};
-
-export const getMessages = (userId) => async (dispatch) => {
-  dispatch({ type: SET_LOADING_MESSAGES });
-  try {
-    const res = await api.get(`/messages/${userId}`);
-    dispatch({
-      type: GET_MESSAGES_SUCCESS,
-      payload: res.data,
-    });
-  } catch (err) {
-    const errorMessage = err.response?.data?.message || err.message;
-    console.error(`Failed to load messages for user ${userId}:`, errorMessage); // Log for debugging
-    dispatch({
-      type: GET_MESSAGES_FAIL,
-      payload: errorMessage,
-    });
-    // Error toast was already removed
-  }
-};
-
 // Called by socket listener when a new message arrives
-export const receiveMessage = (message) => (dispatch) => {
+export const receiveMessage = (message) => (dispatch, getState) => {
   dispatch({
     type: RECEIVE_MESSAGE,
     payload: message,
+    meta: { currentUserId: getState().auth.user?._id || null },
   });
 };
 
@@ -78,24 +51,36 @@ export const clearChatOnLogout = () => (dispatch) => {
 };
 
 // Fetch all conversations for the logged-in user
-export const fetchConversations = () => async (dispatch, getState) => {
-  try {
-    const res = await api.get("/conversations");
-    console.log("Fetched conversations: ", res.data);
-    dispatch({
-      type: FETCH_CONVERSATIONS_SUCCESS,
-      payload: res.data,
-      meta: { currentUserId: getState().auth.user?._id || null },
-    });
-  } catch (err) {
-    const errorMessage = err.response?.data?.message || err.message;
-    dispatch({
-      type: FETCH_CONVERSATIONS_FAIL,
-      payload: errorMessage,
-    });
-    // Removed error toast
-  }
-};
+export const fetchConversations =
+  (category = null, archived = null) =>
+  async (dispatch, getState) => {
+    try {
+      let url = "/conversations";
+      const params = new URLSearchParams();
+      if (category) params.append("category", category);
+      if (archived !== null) params.append("archived", archived);
+      if (params.toString()) url += `?${params.toString()}`;
+
+      const res = await api.get(url);
+      console.log("Fetched conversations: ", res.data);
+      dispatch({
+        type: FETCH_CONVERSATIONS_SUCCESS,
+        payload: res.data,
+        meta: {
+          currentUserId: getState().auth.user?._id || null,
+          category,
+          archived: archived === true || archived === "true",
+        },
+      });
+    } catch (err) {
+      const errorMessage = err.response?.data?.message || err.message;
+      dispatch({
+        type: FETCH_CONVERSATIONS_FAIL,
+        payload: errorMessage,
+      });
+      // Removed error toast
+    }
+  };
 
 // Access or Create a 1-on-1 Conversation
 export const accessOrCreateConversation = (userId) => async (dispatch) => {
@@ -106,9 +91,6 @@ export const accessOrCreateConversation = (userId) => async (dispatch) => {
       payload: res.data,
     });
     dispatch(setActiveConversation(res.data)); // Automatically set as active
-    toast.success("Conversation started!", {
-      position: "top-right",
-    });
     return res.data; // Return conversation for further use if needed
   } catch (err) {
     const errorMessage = err.response?.data?.message || err.message;
@@ -161,18 +143,21 @@ export const setActiveConversation = (conversation) => (dispatch) => {
 // Get messages for a specific conversation
 export const getConversationMessages =
   (conversationId, limit = 20) =>
-  async (dispatch) => {
+  async (dispatch, getState) => {
     dispatch({ type: SET_LOADING_MESSAGES });
     try {
       const res = await api.get(
-        `/conversations/${conversationId}/messages?limit=${limit}`
+        `/conversations/${conversationId}/messages?limit=${limit}`,
       ); // Request with limit
+      // The user may have switched chats while this request was in flight.
+      if (getState().chat.activeConversation?._id !== conversationId) return;
       dispatch({
         type: GET_MESSAGES_SUCCESS,
         payload: res.data,
         meta: { limit }, // Pass limit to reducer for hasMoreOlderMessages logic
       });
     } catch (err) {
+      if (getState().chat.activeConversation?._id !== conversationId) return;
       const errorMessage = err.response?.data?.message || err.message;
       dispatch({
         type: GET_MESSAGES_FAIL,
@@ -184,10 +169,10 @@ export const getConversationMessages =
 
 export const getOlderConversationMessages =
   (conversationId, oldestMessageTimestamp, limit = 20) =>
-  async (dispatch) => {
+  async (dispatch, getState) => {
     if (!oldestMessageTimestamp) {
       console.warn(
-        "getOlderConversationMessages called without oldestMessageTimestamp"
+        "getOlderConversationMessages called without oldestMessageTimestamp",
       );
       dispatch({ type: NO_MORE_OLDER_MESSAGES }); // Can't paginate without a cursor
       return;
@@ -196,9 +181,10 @@ export const getOlderConversationMessages =
     try {
       const res = await api.get(
         `/conversations/${conversationId}/messages?before=${encodeURIComponent(
-          oldestMessageTimestamp
-        )}&limit=${limit}`
+          oldestMessageTimestamp,
+        )}&limit=${limit}`,
       );
+      if (getState().chat.activeConversation?._id !== conversationId) return;
       if (res.data && res.data.length > 0) {
         dispatch({
           type: GET_OLDER_MESSAGES_SUCCESS,
@@ -224,20 +210,19 @@ export const getOlderConversationMessages =
 export const sendMessageAction = (messageData) => (dispatch, getState) => {
   // messageData: { conversationId, content, type, fileUrl, fileName, fileSize, mimeType }
   const { auth } = getState();
-  
+
   if (!auth?.user?._id) {
     console.error("User not authenticated");
     toast.error("Please log in again");
-    return;
+    return false;
   }
-  
+
   const fullMessageData = {
     ...messageData,
     senderId: auth.user._id,
   };
-  
-  console.log("Sending message:", fullMessageData);
-  sendMessageSocket(fullMessageData);
+
+  return sendMessageSocket(fullMessageData);
 };
 // Action to forward a message
 export const forwardMessageAction = (forwardData) => (dispatch, getState) => {
@@ -247,10 +232,15 @@ export const forwardMessageAction = (forwardData) => (dispatch, getState) => {
     ...forwardData,
     forwarderId: auth.user._id,
   };
-  forwardMessageSocket(fullForwardData); // Use the renamed socket emitter for forwarding
-  toast.success("Message forwarded successfully!", {
-    position: "top-right",
-  });
+  const sent = forwardMessageSocket(fullForwardData);
+  if (sent) {
+    toast.success("Message forwarded successfully!", {
+      position: "top-right",
+    });
+  } else {
+    toast.error("Could not forward the message: you are offline.");
+  }
+  return sent;
 };
 
 // Upload a file and then send it as a message
@@ -267,7 +257,7 @@ export const uploadFileAction = (file, conversationId) => async (dispatch) => {
     const res = await api.post("/files/upload", formData, {
       onUploadProgress: (progressEvent) => {
         const percentCompleted = Math.round(
-          (progressEvent.loaded * 100) / progressEvent.total
+          (progressEvent.loaded * 100) / progressEvent.total,
         );
         dispatch({
           type: UPLOAD_FILE_PROGRESS,
@@ -295,10 +285,14 @@ export const uploadFileAction = (file, conversationId) => async (dispatch) => {
       fileSize: res.data.fileSize,
       mimeType: res.data.mimeType,
     };
-    dispatch(sendMessageAction(messageData));
-    toast.success(`File "${file.name}" uploaded and sent!`, {
-      position: "top-right",
-    });
+    const sent = dispatch(sendMessageAction(messageData));
+    if (sent) {
+      toast.success(`File "${file.name}" uploaded and sent!`, {
+        position: "top-right",
+      });
+    } else {
+      toast.error("File uploaded but not sent: you are offline.");
+    }
   } catch (err) {
     const errorMessage = err.response?.data?.message || err.message;
     dispatch({
@@ -324,12 +318,7 @@ export const removeTypingUserAction = (typingData) => ({
 });
 
 // Action called by socket listener when a new message arrives
-export const receiveNewMessage = (message) => (dispatch) => {
-  dispatch({
-    type: RECEIVE_MESSAGE,
-    payload: message,
-  });
-};
+export const receiveNewMessage = receiveMessage;
 
 export const addUserToGroup = (conversationId, userId) => async (dispatch) => {
   try {
@@ -357,7 +346,7 @@ export const removeUserFromGroup =
     try {
       const res = await api.put(
         `/conversations/group/${conversationId}/remove`,
-        { userId: userIdToRemove }
+        { userId: userIdToRemove },
       );
       toast.success("User removed from group successfully!", {
         position: "top-right",
@@ -381,7 +370,7 @@ export const renameGroupAction =
     try {
       const res = await api.put(
         `/conversations/group/${conversationId}/rename`,
-        { name: newName }
+        { name: newName },
       );
       toast.success(`Group renamed to "${newName}"!`, {
         position: "top-right",
@@ -418,37 +407,45 @@ export const markConversationAsRead = (conversationId) => async (dispatch) => {
 };
 
 export const clearConversationMessages =
-  (conversationId) => async (dispatch) => {
+  (conversationId, scope) => async (dispatch) => {
     try {
-      await api.delete(`/conversations/${conversationId}/clear`);
+      await api.delete(`/conversations/${conversationId}/clear`, {
+        params: scope ? { scope } : undefined,
+      });
       dispatch({
         type: CLEAR_CONVERSATION_MESSAGES_SUCCESS,
         payload: { conversationId },
       });
-      toast.success("Conversation messages cleared!", {
-        position: "top-right",
-      });
+      toast.success(
+        scope === "everyone" ? "Cleared for everyone!" : "Chat cleared for you!",
+        { position: "top-right" },
+      );
     } catch (err) {
       const errorMessage = err.response?.data?.message || err.message;
       dispatch({
         type: CONVERSATION_ACTION_FAIL,
         payload: errorMessage,
       });
-      // Removed error toast
+      toast.error(errorMessage || "Failed to clear chat", { position: "top-right" });
     }
   };
 
-export const deleteMessage = (messageId) => async (dispatch) => {
+export const deleteMessage = (messageId, scope) => async (dispatch) => {
   try {
-    console.log("Deleting message:", messageId);
-    await api.delete(`/messages/${messageId}`);
+    const { data } = await api.delete(`/messages/${messageId}`, {
+      params: scope ? { scope } : undefined,
+    });
     dispatch({
       type: DELETE_MESSAGE_SUCCESS,
-      payload: { messageId },
+      payload: {
+        messageId,
+        nextLastMessage: data?.nextLastMessage,
+      },
     });
-    toast.success("Message deleted!", {
-      position: "top-right",
-    });
+    toast.success(
+      scope === "everyone" ? "Message deleted for everyone!" : "Message deleted for you!",
+      { position: "top-right" },
+    );
   } catch (err) {
     console.error("Delete error:", err);
     const errorMessage = err.response?.data?.message || err.message;
@@ -460,16 +457,91 @@ export const deleteMessage = (messageId) => async (dispatch) => {
   }
 };
 
-export const deleteConversation = (conversationId) => async (dispatch) => {
+export const deleteConversation = (conversationId, scope) => async (dispatch) => {
   try {
-    await api.delete(`/conversations/${conversationId}`);
+    await api.delete(`/conversations/${conversationId}`, {
+      params: scope ? { scope } : undefined,
+    });
     dispatch({
       type: DELETE_CONVERSATION_SUCCESS,
       payload: { conversationId },
     });
-    toast.success("Conversation deleted successfully!", {
-      position: "top-right",
+    toast.success(
+      scope === "everyone" ? "Conversation deleted for everyone!" : "Conversation deleted for you!",
+      { position: "top-right" },
+    );
+  } catch (err) {
+    const errorMessage = err.response?.data?.message || err.message;
+    dispatch({
+      type: CONVERSATION_ACTION_FAIL,
+      payload: errorMessage,
     });
+    toast.error(errorMessage || "Failed to delete conversation", { position: "top-right" });
+  }
+};
+
+// Update conversation category
+export const updateConversationCategory =
+  (conversationId, category) => async (dispatch) => {
+    try {
+      const res = await api.put(`/conversations/${conversationId}/category`, {
+        category,
+      });
+      dispatch({
+        type: UPDATE_CONVERSATION_SUCCESS,
+        payload: res.data,
+      });
+      toast.success("Category updated!", {
+        position: "top-right",
+      });
+    } catch (err) {
+      const errorMessage = err.response?.data?.message || err.message;
+      dispatch({
+        type: CONVERSATION_ACTION_FAIL,
+        payload: errorMessage,
+      });
+    }
+  };
+
+// Archive/unarchive conversation
+export const archiveConversation = (conversationId) => async (dispatch) => {
+  try {
+    const res = await api.put(`/conversations/${conversationId}/archive`);
+    dispatch({
+      type: UPDATE_CONVERSATION_SUCCESS,
+      payload: res.data,
+    });
+    toast.success(
+      res.data.isArchived
+        ? "Conversation archived!"
+        : "Conversation unarchived!",
+      {
+        position: "top-right",
+      },
+    );
+  } catch (err) {
+    const errorMessage = err.response?.data?.message || err.message;
+    dispatch({
+      type: CONVERSATION_ACTION_FAIL,
+      payload: errorMessage,
+    });
+  }
+};
+
+// Pin/unpin conversation
+export const pinConversation = (conversationId) => async (dispatch) => {
+  try {
+    const res = await api.put(`/conversations/${conversationId}/pin`);
+    dispatch({
+      type: UPDATE_CONVERSATION_SUCCESS,
+      payload: res.data,
+    });
+    toast.success(
+      res.data.isPinned ? "Conversation pinned!" : "Conversation unpinned!",
+      {
+        position: "top-right",
+      },
+    );
   } catch (err) {
     const errorMessage = err.response?.data?.message || err.message;
     dispatch({
@@ -515,7 +587,9 @@ export const addReaction = (messageId, emoji) => async (dispatch) => {
       type: CONVERSATION_ACTION_FAIL,
       payload: errorMessage,
     });
-    toast.error(errorMessage || "Failed to add reaction", { position: "top-right" });
+    toast.error(errorMessage || "Failed to add reaction", {
+      position: "top-right",
+    });
   }
 };
 
@@ -533,4 +607,132 @@ export const removeReaction = (messageId) => async (dispatch) => {
       payload: errorMessage,
     });
   }
+};
+
+// Shared photos / files / links shown in the conversation info panel.
+export const fetchSharedMedia = (conversationId) => async (dispatch) => {
+  try {
+    const res = await api.get(`/conversations/${conversationId}/media`);
+    dispatch({ type: FETCH_SHARED_MEDIA_SUCCESS, payload: { conversationId, media: res.data } });
+  } catch (err) {
+    // The panel simply shows no files if this fails.
+  }
+};
+
+export const getMessagesAround = (conversationId, messageId, limit = 30) => async (dispatch, getState) => {
+  dispatch({ type: SET_LOADING_MESSAGES });
+  try {
+    const res = await api.get(
+      `/conversations/${conversationId}/messages?around=${encodeURIComponent(messageId)}&limit=${limit}`,
+    );
+    if (getState().chat.activeConversation?._id !== conversationId) return;
+    dispatch({
+      type: GET_MESSAGES_SUCCESS,
+      payload: res.data,
+      meta: { limit },
+    });
+  } catch (err) {
+    dispatch({
+      type: GET_MESSAGES_FAIL,
+      payload: err.response?.data?.message || err.message,
+    });
+  }
+};
+
+export const muteConversation = (conversationId, muted, durationMinutes = null) => async (dispatch) => {
+  try {
+    const res = await api.put(`/conversations/${conversationId}/mute`, { muted, durationMinutes });
+    dispatch({ type: UPDATE_CONVERSATION_SUCCESS, payload: res.data });
+    toast.success(res.data.isMuted ? "Chat muted." : "Chat unmuted.");
+  } catch (err) {
+    toast.error(err.response?.data?.message || "Failed to update mute.");
+  }
+};
+
+export const saveConversationDraft = (conversationId, draft, draftReplyTo = null) => async (dispatch) => {
+  try {
+    const res = await api.put(`/conversations/${conversationId}/draft`, {
+      draft,
+      draftReplyTo: draftReplyTo?._id || null,
+    });
+    dispatch({ type: UPDATE_CONVERSATION_SUCCESS, payload: res.data });
+  } catch {
+    /* localStorage still holds the draft */
+  }
+};
+
+export const setDisappearingDuration = (conversationId, duration) => async (dispatch) => {
+  try {
+    const res = await api.put(`/conversations/${conversationId}/disappearing`, { duration });
+    dispatch({ type: UPDATE_CONVERSATION_SUCCESS, payload: res.data });
+    toast.success(duration > 0 ? "Disappearing messages updated." : "Disappearing messages turned off.");
+  } catch (err) {
+    toast.error(err.response?.data?.message || "Could not update timer.");
+  }
+};
+
+export const togglePinMessage = (conversationId, messageId) => async (dispatch) => {
+  try {
+    const res = await api.put(`/conversations/${conversationId}/messages/${messageId}/pin`);
+    dispatch({ type: UPDATE_CONVERSATION_SUCCESS, payload: res.data });
+    toast.success("Pinned messages updated.");
+  } catch (err) {
+    toast.error(err.response?.data?.message || "Could not update pin.");
+  }
+};
+
+export const toggleStarMessage = (messageId) => async (dispatch) => {
+  try {
+    const res = await api.post(`/messages/${messageId}/star`);
+    dispatch({ type: UPDATE_MESSAGE_SUCCESS, payload: { message: res.data } });
+  } catch (err) {
+    toast.error(err.response?.data?.message || "Could not update star.");
+  }
+};
+
+export const createPollAction = (payload) => async () => {
+  const res = await api.post("/messages/poll", payload);
+  return res.data;
+};
+
+export const votePollAction = (messageId, optionId) => async (dispatch) => {
+  try {
+    const res = await api.post(`/messages/${messageId}/poll/vote`, { optionId });
+    dispatch({ type: UPDATE_MESSAGE_SUCCESS, payload: { message: res.data } });
+  } catch (err) {
+    toast.error(err.response?.data?.message || "Could not submit vote.");
+  }
+};
+
+export const closePollAction = (messageId) => async (dispatch) => {
+  try {
+    const res = await api.post(`/messages/${messageId}/poll/close`);
+    dispatch({ type: UPDATE_MESSAGE_SUCCESS, payload: { message: res.data } });
+  } catch (err) {
+    toast.error(err.response?.data?.message || "Could not close poll.");
+  }
+};
+
+export const updateGroupAdmins = (conversationId, userId, isAdmin) => async (dispatch) => {
+  const res = await api.put(`/conversations/group/${conversationId}/admins`, { userId, isAdmin });
+  dispatch({ type: UPDATE_CONVERSATION_SUCCESS, payload: res.data });
+  return res.data;
+};
+
+export const updateGroupSettings = (conversationId, settings) => async (dispatch) => {
+  const res = await api.put(`/conversations/group/${conversationId}/settings`, settings);
+  dispatch({ type: UPDATE_CONVERSATION_SUCCESS, payload: res.data });
+  return res.data;
+};
+
+export const generateGroupInviteLink = (conversationId) => async (dispatch) => {
+  const res = await api.post(`/conversations/group/${conversationId}/invite-link`);
+  dispatch({ type: UPDATE_CONVERSATION_SUCCESS, payload: res.data });
+  return res.data;
+};
+
+export const revokeGroupInviteLink = (conversationId) => async (dispatch) => {
+  const res = await api.delete(`/conversations/group/${conversationId}/invite-link`);
+  dispatch({ type: UPDATE_CONVERSATION_SUCCESS, payload: res.data });
+  return res.data;
 };

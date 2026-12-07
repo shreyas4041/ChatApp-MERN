@@ -1,0 +1,747 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useDispatch, useSelector } from "react-redux";
+import { toast } from "react-toastify";
+import {
+  ArrowLeft,
+  Check,
+  CircleDot,
+  Copy,
+  Hand,
+  MessageSquare,
+  Mic,
+  MicOff,
+  Monitor,
+  MonitorOff,
+  PhoneOff,
+  ScreenShare,
+  SendHorizontal,
+  Shield,
+  SlidersHorizontal,
+  Smile,
+  Sparkles,
+  Square,
+  UserX,
+  Users,
+  Video,
+  VideoOff,
+  X,
+} from "lucide-react";
+import useMeetingRoom from "../hooks/useMeetingRoom";
+import useActiveSpeaker from "../hooks/useActiveSpeaker";
+import { endMeeting, getMeetingByCode } from "../redux/actions/meetingActions";
+import { Alert, Avatar, Button, Chip, Drawer, IconButton, Popover, Spinner, Tabs, cn } from "../components/ui";
+import { BrandMark } from "../components/layout/BrandLogo";
+import DevicePickerModal from "../components/Call/DevicePickerModal";
+
+const MEETING_REACTIONS = ["👍", "❤️", "😂", "👏", "🎉", "😮"];
+
+const meetingLink = (code) => `${window.location.origin}/meet/${code}`;
+
+const copyLink = async (code) => {
+  try {
+    await navigator.clipboard.writeText(meetingLink(code));
+    toast.success("Meeting link copied.");
+  } catch {
+    toast.info(meetingLink(code));
+  }
+};
+
+const nameOf = (user) =>
+  [user?.firstName, user?.lastName].filter(Boolean).join(" ") || user?.username || "Guest";
+
+const formatClock = (seconds) => {
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = seconds % 60;
+  const pad = (n) => String(n).padStart(2, "0");
+  return h ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+};
+
+const VideoTile = ({ stream, user, media, isSelf, isSpeaking, sinkId, fit = "cover", className }) => {
+  const videoRef = useRef(null);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (el && el.srcObject !== stream) el.srcObject = stream || null;
+  }, [stream]);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!isSelf && el && sinkId && typeof el.setSinkId === "function") {
+      el.setSinkId(sinkId).catch(() => {});
+    }
+  }, [isSelf, sinkId, stream]);
+
+  const hasVideoTrack = Boolean(stream?.getVideoTracks().length);
+  const showVideo = hasVideoTrack && (media.sharingScreen || !media.cameraOff);
+
+  return (
+    <div
+      className={cn(
+        "relative grid min-h-0 place-items-center overflow-hidden rounded-2xl bg-elevated ring-1 ring-line transition-shadow duration-200",
+        isSpeaking && "ring-2 ring-emerald-500 shadow-[0_0_0_3px_rgba(16,185,129,0.22)]",
+        media.handRaised && "ring-2 ring-warn",
+        className,
+      )}
+    >
+      <video
+        ref={videoRef}
+        autoPlay
+        playsInline
+        muted={isSelf}
+        className={cn(
+          "h-full w-full bg-black",
+          fit === "contain" ? "object-contain" : "object-cover",
+          isSelf && !media.sharingScreen && "-scale-x-100",
+          !showVideo && "hidden",
+        )}
+      />
+      {!showVideo && (
+        <Avatar src={user?.avatar} name={nameOf(user)} size={88} className="my-6" />
+      )}
+
+      {media.handRaised && (
+        <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full bg-warn px-2.5 py-1 text-xs font-bold text-black shadow">
+          <Hand size={13} /> Hand
+        </span>
+      )}
+
+      {isSpeaking && (
+        <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-emerald-500/90 px-2 py-0.5 text-[11px] font-bold text-white shadow">
+          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" /> Speaking
+        </span>
+      )}
+
+      <div className="absolute inset-x-2 bottom-2 flex items-center justify-between gap-2">
+        <span className="max-w-[75%] truncate rounded-lg bg-black/55 px-2 py-1 text-xs font-medium text-white backdrop-blur">
+          {isSelf ? "You" : nameOf(user)}
+        </span>
+        <span className="flex items-center gap-1">
+          {media.sharingScreen && (
+            <span className="grid h-6 w-6 place-items-center rounded-full bg-accent text-on-accent" title="Sharing screen">
+              <ScreenShare size={13} />
+            </span>
+          )}
+          {media.muted && (
+            <span className="grid h-6 w-6 place-items-center rounded-full bg-danger text-white" title="Muted">
+              <MicOff size={13} />
+            </span>
+          )}
+        </span>
+      </div>
+    </div>
+  );
+};
+
+const ControlButton = ({ label, onClick, active, danger, disabled, children, wide }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    disabled={disabled}
+    aria-label={label}
+    title={label}
+    className={cn(
+      "grid h-12 shrink-0 place-items-center rounded-full transition active:scale-95 disabled:opacity-40",
+      wide ? "px-5" : "w-12",
+      danger
+        ? "bg-danger text-white hover:brightness-110"
+        : active
+          ? "bg-ink text-canvas hover:opacity-90"
+          : "bg-elevated text-ink hover:bg-line",
+    )}
+  >
+    {children}
+  </button>
+);
+
+const useElapsed = (running) => {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    if (!running) return undefined;
+    const id = setInterval(() => setSeconds((s) => s + 1), 1000);
+    return () => clearInterval(id);
+  }, [running]);
+  return formatClock(seconds);
+};
+
+const MeetingRoomPage = () => {
+  const { code: rawCode } = useParams();
+  const [searchParams] = useSearchParams();
+  const autoJoin = searchParams.get("autoJoin") === "1";
+  const code = (rawCode || "").toLowerCase();
+  const dispatch = useDispatch();
+  const navigate = useNavigate();
+  const currentUser = useSelector((state) => state.auth.user);
+
+  const room = useMeetingRoom(code);
+  const { phase, participants, localMedia, previewStream } = room;
+
+  const [meeting, setMeeting] = useState(null);
+  const [lookupError, setLookupError] = useState("");
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [panelTab, setPanelTab] = useState("people");
+  const [chatText, setChatText] = useState("");
+  const [reactionAnchor, setReactionAnchor] = useState(null);
+  const [devicesOpen, setDevicesOpen] = useState(false);
+  const [speakerId, setSpeakerId] = useState("");
+  const elapsed = useElapsed(phase === "joined");
+
+  useEffect(() => {
+    let cancelled = false;
+    dispatch(getMeetingByCode(code)).then(async ({ meeting: found, error }) => {
+      if (cancelled) return;
+      if (error) return setLookupError(error);
+      if (["ended", "cancelled"].includes(found.status)) {
+        return setLookupError(
+          found.status === "cancelled" ? "This meeting was cancelled." : "This meeting has ended.",
+        );
+      }
+      setMeeting(found);
+      await room.startLocalMedia();
+      if (!cancelled && autoJoin) {
+        room.join();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [code, dispatch]);
+
+  const handleLeave = useCallback(() => {
+    room.leave();
+    navigate("/meetings");
+  }, [navigate, room]);
+
+  const handleEndForAll = async () => {
+    if (!window.confirm("End this meeting for everyone?")) return;
+    await dispatch(endMeeting(code));
+    navigate("/meetings");
+  };
+
+  const tiles = useMemo(() => {
+    const me = {
+      id: "me",
+      isSelf: true,
+      user: room.self || currentUser,
+      media: localMedia,
+      stream: previewStream,
+    };
+    const others = Object.entries(participants).map(([id, p]) => ({
+      id,
+      isSelf: false,
+      user: p.user,
+      media: p.media || { muted: false, cameraOff: true, sharingScreen: false, handRaised: false },
+      stream: p.stream,
+    }));
+    return [me, ...others];
+  }, [participants, localMedia, previewStream, room.self, currentUser]);
+
+  const sharer = tiles.find((t) => t.media.sharingScreen);
+  const count = tiles.length;
+  const speakerStreams = useMemo(
+    () =>
+      Object.fromEntries(
+        tiles.map((t) => [t.id, t.media?.muted ? null : t.stream]),
+      ),
+    [tiles],
+  );
+  const activeSpeakerId = useActiveSpeaker(speakerStreams);
+
+  const Notice = ({ title, text, tone }) => (
+    <div className="app-viewport grid place-items-center bg-canvas p-6">
+      <div className="w-full max-w-md rounded-3xl border border-line bg-surface p-8 text-center shadow-soft">
+        <BrandMark size={44} className="mx-auto mb-5" />
+        <h1 className="mb-2 text-xl font-bold text-ink">{title}</h1>
+        <p className={cn("mb-6 text-sm", tone === "error" ? "text-danger" : "text-muted")}>{text}</p>
+        <Button fullWidth onClick={() => navigate("/meetings")}>
+          Back to meetings
+        </Button>
+      </div>
+    </div>
+  );
+
+  if (lookupError) return <Notice title="Can't open this meeting" text={lookupError} tone="error" />;
+  if (phase === "ended") return <Notice title="The meeting has ended" text="The host ended this meeting for everyone." />;
+  if (phase === "kicked") return <Notice title="Removed from meeting" text="The host removed you from this meeting." tone="error" />;
+  if (phase === "rejected") return <Notice title="Entry declined" text="The host declined your request to join." tone="error" />;
+  if (phase === "disconnected")
+    return <Notice title="Connection lost" text="You were disconnected from the meeting. Rejoin to continue." tone="error" />;
+  if (phase === "replaced")
+    return <Notice title="You joined from another tab" text="This meeting is now open in your other window or device." />;
+
+  if (!meeting) {
+    return (
+      <div className="app-viewport grid place-items-center bg-canvas text-accent">
+        <Spinner size={34} />
+      </div>
+    );
+  }
+
+  if (phase === "waiting") {
+    return (
+      <div className="app-viewport grid place-items-center bg-canvas p-6">
+        <div className="w-full max-w-md rounded-3xl border border-line bg-surface p-8 text-center shadow-soft">
+          <Spinner size={36} className="mx-auto mb-4 text-accent" />
+          <h1 className="text-xl font-bold text-ink">Waiting to be admitted</h1>
+          <p className="mt-2 text-sm text-muted">
+            The waiting room is enabled for “{meeting.title}”. The host will let you in shortly.
+          </p>
+          <Button variant="outline" fullWidth className="mt-6" onClick={handleLeave}>
+            Leave waiting room
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  // ----- Lobby -----
+  if (phase === "idle" || phase === "joining" || phase === "error") {
+    return (
+      <div className="app-viewport overflow-y-auto bg-canvas">
+        <div className="mx-auto flex min-h-full max-w-5xl flex-col justify-center gap-8 px-4 py-6 md:flex-row md:items-center md:gap-12">
+          <div className="w-full md:w-3/5">
+            <VideoTile
+              stream={previewStream}
+              user={currentUser}
+              media={localMedia}
+              isSelf
+              className="aspect-video w-full"
+            />
+            <div className="mt-4 flex justify-center gap-3">
+              <ControlButton
+                label={localMedia.muted ? "Turn on microphone" : "Turn off microphone"}
+                onClick={room.toggleMute}
+                disabled={!room.hasMic}
+                active={localMedia.muted}
+              >
+                {localMedia.muted ? <MicOff size={21} /> : <Mic size={21} />}
+              </ControlButton>
+              <ControlButton
+                label={localMedia.cameraOff ? "Turn on camera" : "Turn off camera"}
+                onClick={room.toggleCamera}
+                disabled={!room.hasCamera}
+                active={localMedia.cameraOff}
+              >
+                {localMedia.cameraOff ? <VideoOff size={21} /> : <Video size={21} />}
+              </ControlButton>
+              <ControlButton
+                label={room.blurEnabled ? "Disable background blur" : "Blur background"}
+                onClick={room.toggleBackgroundBlur}
+                disabled={!room.hasCamera || localMedia.cameraOff}
+                active={room.blurEnabled}
+              >
+                <Sparkles size={20} />
+              </ControlButton>
+            </div>
+            {!room.hasCamera && !room.hasMic && (
+              <p className="mt-3 text-center text-sm text-muted">
+                No camera or microphone found. You can still join and listen.
+              </p>
+            )}
+          </div>
+
+          <div className="w-full md:w-2/5">
+            <button
+              onClick={() => navigate("/meetings")}
+              className="mb-6 inline-flex items-center gap-1.5 text-sm font-medium text-muted hover:text-ink"
+            >
+              <ArrowLeft size={16} /> Meetings
+            </button>
+            <h1 className="mb-1 text-3xl font-extrabold tracking-tight text-ink">{meeting.title}</h1>
+            <p className="mb-1 text-sm text-muted">Hosted by {nameOf(meeting.host)}</p>
+            {meeting.scheduledFor && (
+              <p className="mb-1 text-sm text-muted">
+                Scheduled for {new Date(meeting.scheduledFor).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}
+              </p>
+            )}
+            <p className="mb-6 text-sm text-muted">
+              {meeting.participantCount > 0
+                ? `${meeting.participantCount} ${meeting.participantCount === 1 ? "person is" : "people are"} in this meeting`
+                : "No one else is here yet"}
+            </p>
+
+            {(room.error || phase === "error") && <Alert className="mb-4">{room.error || "Could not join."}</Alert>}
+
+            <Button size="lg" fullWidth loading={phase === "joining"} onClick={room.join}>
+              Join now
+            </Button>
+            <button
+              onClick={() => copyLink(code)}
+              className="mx-auto mt-4 flex items-center gap-1.5 text-sm font-medium text-accent hover:underline"
+            >
+              <Copy size={14} /> Copy meeting link
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ----- In the meeting -----
+  const gridCols =
+    count === 1
+      ? "grid-cols-1"
+      : count === 2
+        ? "grid-cols-1 sm:grid-cols-2"
+        : count <= 4
+          ? "grid-cols-2"
+          : "grid-cols-2 md:grid-cols-3";
+
+  const others = sharer ? tiles.filter((t) => t.id !== sharer.id) : [];
+
+  const sendMeetingChat = (e) => {
+    e.preventDefault();
+    if (!chatText.trim()) return;
+    room.sendChat(chatText);
+    setChatText("");
+  };
+
+  const sideDrawer = (
+    <div className="flex h-full flex-col bg-surface">
+      <div className="safe-top flex items-center justify-between border-b border-line px-4 py-3">
+        <Tabs
+          value={panelTab}
+          onChange={setPanelTab}
+          tabs={[
+            { value: "people", label: `People (${count})` },
+            { value: "chat", label: "Chat", count: room.chatMessages.length || undefined },
+          ]}
+        />
+        <IconButton size="sm" label="Close" onClick={() => setPanelOpen(false)}>
+          <X size={18} />
+        </IconButton>
+      </div>
+
+      {panelTab === "people" ? (
+        <>
+          <div className="scroll-thin min-h-0 flex-1 overflow-y-auto p-3">
+            {room.isHost && (
+              <div className="mb-4 space-y-2 rounded-2xl border border-line bg-elevated/60 p-3">
+                <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-accent">
+                  <Shield size={13} /> Host controls
+                </p>
+                <label className="flex cursor-pointer items-center justify-between text-xs text-ink">
+                  <span>Waiting room</span>
+                  <input
+                    type="checkbox"
+                    checked={room.waitingRoomEnabled}
+                    onChange={(e) => room.toggleWaitingRoom(e.target.checked)}
+                    className="h-4 w-4 rounded border-line text-accent"
+                  />
+                </label>
+                <Button size="sm" variant="soft" fullWidth onClick={room.muteAll}>
+                  Mute all participants
+                </Button>
+              </div>
+            )}
+
+            {room.isHost && room.waitingList.length > 0 && (
+              <div className="mb-4 space-y-2 rounded-2xl border border-warn/40 bg-warn/10 p-3">
+                <p className="text-xs font-semibold text-ink">
+                  Waiting room ({room.waitingList.length})
+                </p>
+                {room.waitingList.map((w) => (
+                  <div key={w.userId} className="flex items-center justify-between gap-2 text-xs">
+                    <span className="truncate font-medium text-ink">{nameOf(w.user)}</span>
+                    <div className="flex gap-1">
+                      <IconButton size="sm" tone="accent" label="Admit" onClick={() => room.admitGuest(w.userId)}>
+                        <Check size={14} />
+                      </IconButton>
+                      <IconButton size="sm" tone="danger" label="Decline" onClick={() => room.rejectGuest(w.userId)}>
+                        <X size={14} />
+                      </IconButton>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <ul>
+              {tiles.map((t) => (
+                <li key={t.id} className="flex items-center gap-2.5 rounded-2xl px-2 py-2">
+                  <Avatar src={t.user?.avatar} name={nameOf(t.user)} size={36} />
+                  <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">
+                    {t.isSelf ? `${nameOf(t.user)} (you)` : nameOf(t.user)}
+                    {meeting.host?._id === t.user?._id && <span className="ml-1.5 text-xs text-accent">Host</span>}
+                  </span>
+                  {t.media.handRaised && <Hand size={15} className="text-warn" />}
+                  {t.media.muted ? <MicOff size={15} className="text-danger" /> : <Mic size={15} className="text-muted" />}
+                  {room.isHost && !t.isSelf && (
+                    <>
+                      <IconButton
+                        size="sm"
+                        label="Mute participant"
+                        onClick={() => room.muteParticipant(t.id)}
+                      >
+                        <MicOff size={14} />
+                      </IconButton>
+                      <IconButton
+                        size="sm"
+                        tone="danger"
+                        label="Remove participant"
+                        onClick={() => room.kickParticipant(t.id)}
+                      >
+                        <UserX size={14} />
+                      </IconButton>
+                    </>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div className="safe-bottom border-t border-line p-4">
+            <Button fullWidth variant="soft" startIcon={<Copy size={16} />} onClick={() => copyLink(code)}>
+              Copy invite link
+            </Button>
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="scroll-thin min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3">
+            {room.chatMessages.length === 0 ? (
+              <p className="py-12 text-center text-xs text-muted">No messages yet in this meeting.</p>
+            ) : (
+              room.chatMessages.map((msg) => (
+                <div key={msg.id} className="rounded-2xl bg-elevated px-3 py-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-accent">@{msg.user?.username}</span>
+                    <span className="text-[10px] text-muted">
+                      {new Date(msg.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                    </span>
+                  </div>
+                  <p className="mt-1 whitespace-pre-wrap text-ink">{msg.text}</p>
+                </div>
+              ))
+            )}
+          </div>
+          <form onSubmit={sendMeetingChat} className="safe-bottom flex gap-2 border-t border-line p-3">
+            <input
+              value={chatText}
+              onChange={(e) => setChatText(e.target.value)}
+              placeholder="Send a message to everyone..."
+              className="h-10 min-w-0 flex-1 rounded-xl bg-elevated px-3 text-sm text-ink outline-none placeholder:text-faint"
+            />
+            <IconButton type="submit" tone="solid" label="Send" disabled={!chatText.trim()}>
+              <SendHorizontal size={17} />
+            </IconButton>
+          </form>
+        </>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="app-viewport relative flex flex-col overflow-hidden bg-canvas">
+      {/* Floating live reactions */}
+      {room.reactions.length > 0 && (
+        <div className="pointer-events-none fixed bottom-24 left-6 z-40 flex flex-col gap-1.5">
+          {room.reactions.map((r) => (
+            <div
+              key={r.id}
+              className="animate-fade-up inline-flex items-center gap-1.5 rounded-full bg-surface/90 px-3 py-1 text-sm shadow-soft backdrop-blur"
+            >
+              <span className="text-lg">{r.emoji}</span>
+              <span className="text-xs font-semibold text-ink">@{r.user?.username}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Header */}
+      <header className="safe-top flex shrink-0 items-center justify-between gap-3 px-4 py-3">
+        <div className="min-w-0">
+          <h1 className="truncate text-[15px] font-semibold text-ink">{meeting.title}</h1>
+          <p className="flex items-center gap-2 text-xs text-muted">
+            <span className="font-mono tabular-nums">{elapsed}</span>
+            <span>·</span>
+            <button onClick={() => copyLink(code)} className="inline-flex items-center gap-1 hover:text-ink">
+              {code} <Copy size={11} />
+            </button>
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          {room.recording && (
+            <Chip className="bg-danger/15 text-danger">
+              <span className="mr-1.5 inline-block h-2 w-2 animate-pulse rounded-full bg-danger" />
+              REC {formatClock(room.recordingSeconds)}
+            </Chip>
+          )}
+          {room.isHost && room.waitingList.length > 0 && (
+            <Button
+              size="sm"
+              variant="soft"
+              onClick={() => {
+                setPanelTab("people");
+                setPanelOpen(true);
+              }}
+            >
+              {room.waitingList.length} waiting
+            </Button>
+          )}
+          <span className="hidden items-center gap-1.5 rounded-full bg-elevated px-3 py-1.5 text-xs font-medium text-muted sm:flex">
+            <Users size={14} /> {count}
+          </span>
+        </div>
+      </header>
+
+      {/* Stage */}
+      <main className="min-h-0 flex-1 px-3 pb-3 sm:px-4">
+        {sharer ? (
+          <div className="flex h-full flex-col gap-3 lg:flex-row">
+            <VideoTile
+              {...sharer}
+              isSpeaking={sharer.id === activeSpeakerId}
+              sinkId={speakerId}
+              fit="contain"
+              className="min-h-0 flex-1"
+            />
+            <div className="no-scrollbar flex shrink-0 gap-3 overflow-auto lg:w-60 lg:flex-col">
+              {others.map((t) => (
+                <VideoTile
+                  key={t.id}
+                  {...t}
+                  isSpeaking={t.id === activeSpeakerId}
+                  sinkId={speakerId}
+                  className="aspect-video w-40 shrink-0 lg:w-full"
+                />
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className={cn("grid h-full auto-rows-fr gap-3", gridCols)}>
+            {tiles.map((t) => (
+              <VideoTile
+                key={t.id}
+                {...t}
+                isSpeaking={t.id === activeSpeakerId}
+                sinkId={speakerId}
+                className="min-h-0"
+              />
+            ))}
+          </div>
+        )}
+      </main>
+
+      {/* Controls */}
+      <footer className="safe-bottom shrink-0 border-t border-line bg-surface/90 px-3 py-3 backdrop-blur">
+        <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-center gap-2 sm:gap-2.5">
+          <ControlButton
+            label={localMedia.muted ? "Unmute" : "Mute"}
+            onClick={room.toggleMute}
+            disabled={!room.hasMic}
+            active={localMedia.muted}
+          >
+            {localMedia.muted ? <MicOff size={20} /> : <Mic size={20} />}
+          </ControlButton>
+          <ControlButton
+            label={localMedia.cameraOff ? "Start video" : "Stop video"}
+            onClick={room.toggleCamera}
+            active={localMedia.cameraOff}
+          >
+            {localMedia.cameraOff ? <VideoOff size={20} /> : <Video size={20} />}
+          </ControlButton>
+          <ControlButton
+            label={room.blurEnabled ? "Disable blur" : "Background blur"}
+            onClick={room.toggleBackgroundBlur}
+            disabled={localMedia.cameraOff}
+            active={room.blurEnabled}
+          >
+            <Sparkles size={20} />
+          </ControlButton>
+          <ControlButton
+            label={localMedia.sharingScreen ? "Stop sharing" : "Share screen"}
+            onClick={room.toggleScreenShare}
+            active={localMedia.sharingScreen}
+          >
+            {localMedia.sharingScreen ? <MonitorOff size={20} /> : <Monitor size={20} />}
+          </ControlButton>
+          <ControlButton
+            label={localMedia.handRaised ? "Lower hand" : "Raise hand"}
+            onClick={room.toggleRaiseHand}
+            active={localMedia.handRaised}
+          >
+            <Hand size={20} />
+          </ControlButton>
+          <ControlButton label="Reactions" onClick={(e) => setReactionAnchor(e.currentTarget)}>
+            <Smile size={20} />
+          </ControlButton>
+          <ControlButton
+            label={room.recording ? "Stop recording" : "Record meeting"}
+            onClick={room.toggleRecording}
+            active={room.recording}
+          >
+            {room.recording ? <Square size={18} /> : <CircleDot size={20} />}
+          </ControlButton>
+          <ControlButton
+            label="Chat"
+            onClick={() => {
+              setPanelTab("chat");
+              setPanelOpen(true);
+            }}
+          >
+            <MessageSquare size={20} />
+          </ControlButton>
+          <ControlButton
+            label="People"
+            onClick={() => {
+              setPanelTab("people");
+              setPanelOpen(true);
+            }}
+          >
+            <Users size={20} />
+          </ControlButton>
+          <ControlButton label="Devices" onClick={() => setDevicesOpen(true)}>
+            <SlidersHorizontal size={20} />
+          </ControlButton>
+          <ControlButton label="Leave meeting" onClick={handleLeave} danger wide>
+            <span className="flex items-center gap-2 text-sm font-semibold">
+              <PhoneOff size={19} />
+              <span className="hidden sm:inline">Leave</span>
+            </span>
+          </ControlButton>
+          {room.isHost && (
+            <Button variant="danger-outline" size="sm" onClick={handleEndForAll}>
+              End for all
+            </Button>
+          )}
+        </div>
+        {room.error && <p className="mt-2 text-center text-xs text-danger">{room.error}</p>}
+      </footer>
+
+      <Popover open={Boolean(reactionAnchor)} anchorEl={reactionAnchor} onClose={() => setReactionAnchor(null)} placement="top">
+        <div className="flex gap-1 p-1.5">
+          {MEETING_REACTIONS.map((emoji) => (
+            <button
+              key={emoji}
+              type="button"
+              onClick={() => {
+                room.sendReaction(emoji);
+                setReactionAnchor(null);
+              }}
+              className="grid h-10 w-10 place-items-center rounded-full text-xl transition hover:scale-125 hover:bg-elevated"
+            >
+              {emoji}
+            </button>
+          ))}
+        </div>
+      </Popover>
+
+      <Drawer open={panelOpen} onClose={() => setPanelOpen(false)} label="Meeting panel">
+        {sideDrawer}
+      </Drawer>
+
+      <DevicePickerModal
+        open={devicesOpen}
+        onClose={() => setDevicesOpen(false)}
+        selectedDevices={{ ...room.selectedDevices, audioOutput: speakerId }}
+        onSelectMic={room.switchMic}
+        onSelectCamera={room.switchCamera}
+        onSelectSpeaker={setSpeakerId}
+      />
+    </div>
+  );
+};
+
+export default MeetingRoomPage;

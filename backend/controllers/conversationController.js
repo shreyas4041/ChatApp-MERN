@@ -1,794 +1,1152 @@
+const crypto = require("crypto");
 const Conversation = require("../models/Conversation");
 const User = require("../models/User");
-const Message = require("../models/Message"); // Needed for getConversationMessages
-const { default: mongoose } = require("mongoose");
-const Notification = require("../models/Notification");
-const { getIo } = require("../socketSetup");
+const Message = require("../models/Message");
+const { notifyMany } = require("../services/notificationService");
+const { scheduleFileCleanup } = require("../services/fileCleanupService");
+const { populateMessageQuery } = require("../services/messageService");
+const {
+  emitToUsers,
+  joinUsersToConversationRoom,
+  removeUsersFromConversationRoom,
+} = require("../socketSetup");
+const {
+  MEMBER_FIELDS,
+  SENDER_FIELDS,
+  idOf,
+  isMember,
+  isGroupAdmin,
+  getUserSettings,
+  setUserSetting,
+  serializeForUser,
+  populateConversation,
+  loadConversationForUser,
+  emitConversationToMembers,
+} = require("../utils/conversationService");
+const { escapeRegex, isValidObjectId, isNonEmptyString } = require("../utils/validation");
 
-exports.accessOrCreateConversation = async (req, res) => {
-  const { userId } = req.body;
-  if (!userId) {
-    return res
-      .status(400)
-      .json({ message: "UserId param not sent with request" });
+const CATEGORIES = ["personal", "work", "news", "friends"];
+
+// Loads a conversation and makes sure the requester belongs to it.
+// Sends the error response itself and returns null when access is denied.
+const getMemberConversation = async (req, res, conversationId) => {
+  if (!isValidObjectId(conversationId)) {
+    res.status(400).json({ message: "Invalid conversation ID" });
+    return null;
   }
-
-  try {
-    // Check if either user has blocked the other
-    const currentUser = await User.findById(req.user._id);
-    const otherUser = await User.findById(userId);
-
-    if (!otherUser) {
-      return res.status(404).json({ message: "User not found" });
-    }
-
-    if (currentUser.blockedUsers.includes(userId)) {
-      return res.status(403).json({ message: "You have blocked this user" });
-    }
-    if (otherUser.blockedUsers.includes(req.user._id)) {
-      return res.status(403).json({ message: "This user has blocked you" });
-    }
-
-    let conversation = await Conversation.findOne({
-      isGroupChat: false,
-      $and: [
-        { members: { $elemMatch: { $eq: req.user._id } } },
-        { members: { $elemMatch: { $eq: userId } } },
-      ],
-    })
-      .populate("members", "-password")
-      .populate("lastMessage");
-
-    if (conversation && conversation.lastMessage) {
-      conversation = await Conversation.populate(conversation, {
-        path: "lastMessage.sender",
-        select: "username avatar email",
-      });
-    }
-
-    if (conversation) {
-      res.status(200).json(conversation);
-    } else {
-      const newConversationData = {
-        isGroupChat: false,
-        members: [req.user._id, userId],
-      };
-      const createdConversation = await Conversation.create(
-        newConversationData
-      );
-      const fullConversation = await Conversation.findOne({
-        _id: createdConversation._id,
-      }).populate("members", "-password");
-      res.status(201).json(fullConversation);
-    }
-  } catch (error) {
-    res.status(400).json({ message: error.message });
+  const conversation = await Conversation.findById(conversationId);
+  if (!conversation) {
+    res.status(404).json({ message: "Conversation not found" });
+    return null;
   }
+  if (!isMember(conversation, req.user._id)) {
+    res.status(403).json({ message: "Not a member of this conversation" });
+    return null;
+  }
+  return conversation;
 };
 
-// Fetch all conversations for a user
-exports.fetchConversations = async (req, res) => {
-  try {
-    let conversations = await Conversation.find({
-      members: { $elemMatch: { $eq: req.user._id } },
-    })
-      .select(
-        "name members admin lastMessage updatedAt isGroupChat groupAvatar"
-      )
-      .populate("members", "username avatar email firstName lastName")
-      .populate("admin", "username avatar email firstName lastName")
-      .populate("lastMessage")
-      .sort({ updatedAt: -1 });
-
-    if (conversations.some((conv) => conv.lastMessage)) {
-      conversations = await User.populate(conversations, {
-        path: "lastMessage.sender",
-        select: "username avatar email firstName lastName",
-      });
-    }
-    const conversationsWithUnread = await Promise.all(
-      conversations.map(async (conv) => {
-        const unreadCount = await Message.countDocuments({
-          conversation: conv._id,
-          readBy: { $ne: req.user._id },
-        });
-        return {
-          ...conv.toObject(),
-          unreadCount,
-        };
-      })
-    );
-
-    res.status(200).json(conversationsWithUnread);
-  } catch (error) {
-    res.status(400).json({ message: error.message });
+const getAdminGroup = async (req, res, conversationId) => {
+  const conversation = await getMemberConversation(req, res, conversationId);
+  if (!conversation) return null;
+  if (!conversation.isGroupChat) {
+    res.status(400).json({ message: "This is not a group chat." });
+    return null;
   }
+  if (!isGroupAdmin(conversation, req.user._id)) {
+    res.status(403).json({ message: "Only a group admin can do this." });
+    return null;
+  }
+  return conversation;
+};
+
+const collectFileUrls = async (conversationId) => {
+  const messages = await Message.find({
+    conversation: conversationId,
+    fileUrl: { $exists: true, $ne: null },
+  }).select("fileUrl");
+  return messages.map((m) => m.fileUrl);
+};
+
+exports.accessOrCreateConversation = async (req, res) => {
+  const { userId } = req.body || {};
+  if (!isValidObjectId(userId)) {
+    return res.status(400).json({ message: "A valid userId is required" });
+  }
+  if (userId === req.user._id.toString()) {
+    return res
+      .status(400)
+      .json({ message: "You cannot start a conversation with yourself" });
+  }
+
+  const [currentUser, otherUser] = await Promise.all([
+    User.findById(req.user._id).select("blockedUsers"),
+    User.findById(userId).select("blockedUsers"),
+  ]);
+
+  if (!otherUser) {
+    return res.status(404).json({ message: "User not found" });
+  }
+  if (currentUser.blockedUsers.includes(userId)) {
+    return res.status(403).json({ message: "You have blocked this user" });
+  }
+  if (otherUser.blockedUsers.includes(req.user._id)) {
+    return res.status(403).json({ message: "This user has blocked you" });
+  }
+
+  let conversation = await Conversation.findOne({
+    isGroupChat: false,
+    members: { $all: [req.user._id, userId], $size: 2 },
+  });
+  let created = false;
+
+  if (!conversation) {
+    conversation = await Conversation.create({
+      isGroupChat: false,
+      members: [req.user._id, userId],
+    });
+    created = true;
+    joinUsersToConversationRoom([req.user._id, userId], conversation._id);
+    emitToUsers(
+      [userId],
+      "conversationAdded",
+      await loadConversationForUser(conversation._id, userId),
+    );
+  } else {
+    const settings = getUserSettings(conversation, req.user._id);
+    if (settings.isHidden) {
+      setUserSetting(conversation, req.user._id, { isHidden: false });
+      await conversation.save({ timestamps: false });
+    }
+  }
+
+  const full = await loadConversationForUser(conversation._id, req.user._id);
+  res.status(created ? 201 : 200).json(full);
+};
+
+// Fetch all conversations for a user.
+// By default only non-archived conversations are returned; pass
+// ?archived=true for the archive view.
+exports.fetchConversations = async (req, res) => {
+  const { category, archived } = req.query;
+  const userId = req.user._id;
+  const wantArchived = archived === "true";
+
+  const now = new Date();
+  const conversations = await populateConversation(
+    Conversation.find({ members: userId }),
+  );
+
+  // Per-user unread calculation respects disappearing expiry, clearedBefore, and unreadClearedAt.
+  const unreadPairs = await Promise.all(
+    conversations.map(async (conv) => {
+      const settings = getUserSettings(conv, userId);
+      const match = {
+        conversation: conv._id,
+        readBy: { $ne: userId },
+        deletedFor: { $ne: userId },
+        $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }],
+      };
+      const cutoff = [settings.unreadClearedAt, settings.clearedBefore]
+        .filter(Boolean)
+        .map((d) => new Date(d))
+        .sort((a, b) => b - a)[0];
+      if (cutoff) {
+        match.timestamp = { $gt: cutoff };
+      }
+      const count = await Message.countDocuments(match);
+      return [conv._id.toString(), count];
+    }),
+  );
+  const unreadMap = new Map(unreadPairs);
+
+  const result = conversations
+    .filter((conv) => {
+      const settings = getUserSettings(conv, userId);
+      if (settings.isHidden) return false;
+      if (settings.isArchived !== wantArchived) return false;
+      if (category && category !== "all" && settings.category !== category) {
+        return false;
+      }
+      return true;
+    })
+    .map((conv) => {
+      const settings = getUserSettings(conv, userId);
+      const item = serializeForUser(conv, userId, {
+        unreadCount: unreadMap.get(conv._id.toString()) || 0,
+      });
+      if (
+        settings.clearedBefore &&
+        item.lastMessage &&
+        new Date(item.lastMessage.timestamp || item.lastMessage.createdAt) <= new Date(settings.clearedBefore)
+      ) {
+        item.lastMessage = null;
+      }
+      return item;
+    })
+    .sort((a, b) => {
+      if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
+      return new Date(b.updatedAt) - new Date(a.updatedAt);
+    });
+
+  res.status(200).json(result);
 };
 
 // Create Group Chat
 exports.createGroupChat = async (req, res) => {
-  if (!req.body.members || !req.body.name) {
+  const { name, members: rawMembers, groupAvatar } = req.body || {};
+
+  if (!isNonEmptyString(name) || !Array.isArray(rawMembers)) {
     return res
       .status(400)
       .json({ message: "Please fill all the fields (name, members)" });
   }
-
-  let members = [...new Set(req.body.members)]; // Remove duplicates
-  if (!members.includes(req.user._id)) {
-    members.push(req.user._id); // Add creator to members list
+  if (name.trim().length > 50) {
+    return res
+      .status(400)
+      .json({ message: "Group name cannot exceed 50 characters." });
+  }
+  if (!rawMembers.every(isValidObjectId)) {
+    return res.status(400).json({ message: "Invalid member id in list" });
+  }
+  if (
+    groupAvatar &&
+    (typeof groupAvatar !== "string" || !groupAvatar.startsWith("/uploads/"))
+  ) {
+    return res.status(400).json({ message: "Invalid group avatar" });
   }
 
-  if (members.length < 2) {
+  // String ids on both sides so the creator is never added twice.
+  const memberIds = [
+    ...new Set([...rawMembers.map(String), req.user._id.toString()]),
+  ];
+
+  if (memberIds.length < 2) {
     return res.status(400).json({
       message:
         "More than 1 user is required to form a group chat (including yourself)",
     });
   }
 
-  try {
-    const groupChat = await Conversation.create({
-      name: req.body.name,
-      members: members,
-      isGroupChat: true,
-      admin: req.user._id,
-      groupAvatar: req.body.groupAvatar || null,
-    });
+  const existingCount = await User.countDocuments({ _id: { $in: memberIds } });
+  if (existingCount !== memberIds.length) {
+    return res.status(400).json({ message: "One or more users do not exist" });
+  }
 
-    const fullGroupChat = await Conversation.findOne({ _id: groupChat._id })
-      .populate("members", "-password")
-      .populate("admin", "-password");
+  const groupChat = await Conversation.create({
+    name: name.trim(),
+    members: memberIds,
+    isGroupChat: true,
+    admin: req.user._id,
+    admins: [req.user._id],
+    groupAvatar: groupAvatar || null,
+  });
 
-    const io = getIo();
+  joinUsersToConversationRoom(memberIds, groupChat._id);
+  await emitConversationToMembers(groupChat._id, "conversationAdded");
 
-    // Emit socket event to all members
-    fullGroupChat.members.forEach((member) => {
-      io.to(member._id.toString()).emit("groupCreated", fullGroupChat);
-    });
-
-    // Create Notifications for new members (excluding the creator/admin)
-    const creatorUsername = fullGroupChat.admin.username;
-    const newMembers = fullGroupChat.members.filter(
-      (member) => member._id.toString() !== req.user._id.toString()
-    );
-
-    for (const member of newMembers) {
-      const notificationContent = `You were added to the group "${fullGroupChat.name}" by ${creatorUsername}.`;
-      const notification = await Notification.create({
-        recipient: member._id,
+  await notifyMany(
+    memberIds
+      .filter((id) => id !== req.user._id.toString())
+      .map((id) => ({
+        recipient: id,
         type: "groupMemberAdded",
-        content: notificationContent,
-        relatedEntity: fullGroupChat._id,
+        content: `You were added to the group "${groupChat.name}" by ${req.user.username}.`,
+        relatedEntity: groupChat._id,
         relatedUser: req.user._id,
-      });
+      })),
+  );
 
-      io.to(member._id.toString()).emit("newNotification", notification);
-    }
-
-    res.status(201).json(fullGroupChat);
-  } catch (error) {
-    res.status(400).json({ message: error.message });
-  }
+  res
+    .status(201)
+    .json(await loadConversationForUser(groupChat._id, req.user._id));
 };
 
-// Get Messages for a specific conversation
+// Get Messages for a specific conversation (supports ?before= and ?around=)
 exports.getConversationMessages = async (req, res) => {
-  try {
-    const { conversationId } = req.params;
-    const limit = parseInt(req.query.limit) || 20;
-    const beforeTimestamp = req.query.before;
-
-    if (!mongoose.Types.ObjectId.isValid(conversationId)) {
-      return res.status(400).json({ message: "Invalid conversation ID" });
-    }
-
-    const query = {
-      conversation: new mongoose.Types.ObjectId(conversationId),
-    };
-
-    if (beforeTimestamp) {
-      const dateBefore = new Date(beforeTimestamp);
-      if (isNaN(dateBefore.getTime())) {
-        return res
-          .status(400)
-          .json({ message: "Invalid 'before' timestamp format." });
-      }
-      query.timestamp = { $lt: dateBefore };
-    }
-
-    const messages = await Message.find(query)
-      .populate("sender", "username avatar email firstName lastName")
-      .sort({ timestamp: -1 })
-      .limit(limit)
-      .lean();
-
-    res.json(messages.reverse());
-  } catch (error) {
-    console.error(error);
-    res
-      .status(500)
-      .json({ message: "Server Error fetching messages for conversation" });
-  }
-};
-// Rename Group
-exports.renameGroup = async (req, res) => {
   const { conversationId } = req.params;
-  const { name } = req.body;
-  const userId = req.user._id;
+  const conversation = await getMemberConversation(req, res, conversationId);
+  if (!conversation) return;
 
-  try {
-    const conversation = await Conversation.findById(conversationId)
-      .populate("members", "_id username")
-      .populate("admin", "_id username");
+  const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 20, 1), 100);
+  const now = new Date();
+  const { clearedBefore } = getUserSettings(conversation, req.user._id);
+  const baseFilter = {
+    conversation: conversation._id,
+    deletedFor: { $ne: req.user._id },
+    $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }],
+    ...(clearedBefore && { timestamp: { $gt: new Date(clearedBefore) } }),
+  };
 
-    if (!conversation) {
-      return res.status(404).json({ message: "Conversation not found" });
+  if (req.query.around && isValidObjectId(req.query.around)) {
+    const anchor = await Message.findOne({
+      _id: req.query.around,
+      ...baseFilter,
+    }).select("timestamp");
+    if (anchor) {
+      const half = Math.floor(limit / 2);
+      const [older, newer] = await Promise.all([
+        populateMessageQuery(
+          Message.find({ ...baseFilter, timestamp: { $lte: anchor.timestamp } })
+            .sort({ timestamp: -1 })
+            .limit(half + 1),
+        ).lean(),
+        populateMessageQuery(
+          Message.find({ ...baseFilter, timestamp: { $gt: anchor.timestamp } })
+            .sort({ timestamp: 1 })
+            .limit(half),
+        ).lean(),
+      ]);
+      return res.json([...older.reverse(), ...newer]);
     }
-
-    // Check if the user is the admin of the group
-    const isAdmin = conversation.admin._id.toString() === userId.toString();
-    if (!isAdmin) {
-      return res
-        .status(403)
-        .json({ message: "Only the group admin can rename the group." });
-    }
-
-    const oldName = conversation.name;
-    const newName = name?.trim();
-
-    if (!newName || newName === oldName) {
-      return res
-        .status(400)
-        .json({ message: "Invalid new name or no change." });
-    }
-
-    // Optional: Add additional name validation (e.g., length)
-    if (newName.length > 50) {
-      return res
-        .status(400)
-        .json({ message: "Group name cannot exceed 50 characters." });
-    }
-
-    conversation.name = newName;
-    await conversation.save();
-
-    const io = getIo();
-
-    const notificationContent = `Group "${oldName}" was renamed to "${newName}" by ${req.user.username}.`;
-    for (const member of conversation.members) {
-      const notification = await Notification.create({
-        recipient: member._id,
-        type: "groupRenamed", // This should now work
-        content: notificationContent,
-        relatedEntity: conversation._id,
-        relatedUser: userId,
-      });
-      io.to(member._id.toString()).emit("newNotification", notification);
-    }
-
-    const updatedConversation = await Conversation.findById(conversationId)
-      .populate("members", "-password")
-      .populate("admin", "-password");
-
-    // Emit socket event to update all clients
-    updatedConversation.members.forEach((member) => {
-      io.to(member._id.toString()).emit(
-        "groupDetailsUpdated",
-        updatedConversation
-      );
-    });
-
-    res.status(200).json(updatedConversation);
-  } catch (error) {
-    console.error("Error in renameGroup:", error);
-    res.status(400).json({ message: error.message });
   }
+
+  const query = { ...baseFilter };
+  if (req.query.before) {
+    const dateBefore = new Date(req.query.before);
+    if (isNaN(dateBefore.getTime())) {
+      return res
+        .status(400)
+        .json({ message: "Invalid 'before' timestamp format." });
+    }
+    query.timestamp = clearedBefore
+      ? { $lt: dateBefore, $gt: new Date(clearedBefore) }
+      : { $lt: dateBefore };
+  }
+
+  const messages = await populateMessageQuery(
+    Message.find(query).sort({ timestamp: -1 }).limit(limit),
+  ).lean();
+
+  res.json(messages.reverse());
 };
+
+// GET /api/conversations/:conversationId/messages/search?q=
+exports.searchConversationMessages = async (req, res) => {
+  const { conversationId } = req.params;
+  const conversation = await getMemberConversation(req, res, conversationId);
+  if (!conversation) return;
+
+  const q = typeof req.query.q === "string" ? req.query.q.trim() : "";
+  if (!q) return res.json([]);
+
+  const pattern = new RegExp(escapeRegex(q.slice(0, 100)), "i");
+  const now = new Date();
+  const { clearedBefore } = getUserSettings(conversation, req.user._id);
+  const matches = await populateMessageQuery(
+    Message.find({
+      conversation: conversation._id,
+      deletedFor: { $ne: req.user._id },
+      ...(clearedBefore && { timestamp: { $gt: new Date(clearedBefore) } }),
+      $and: [
+        { $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] },
+        {
+          $or: [
+            { content: pattern },
+            { fileName: pattern },
+            { "poll.question": pattern },
+          ],
+        },
+      ],
+    })
+      .sort({ timestamp: -1 })
+      .limit(40),
+  ).lean();
+
+  res.json(matches);
+};
+
+const updateGroupName = async (req, res) => {
+  const { conversationId } = req.params;
+  const conversation = await getAdminGroup(req, res, conversationId);
+  if (!conversation) return;
+
+  const newName =
+    typeof req.body?.name === "string" ? req.body.name.trim() : "";
+  const oldName = conversation.name;
+
+  if (!newName || newName === oldName) {
+    return res.status(400).json({ message: "Invalid new name or no change." });
+  }
+  if (newName.length > 50) {
+    return res
+      .status(400)
+      .json({ message: "Group name cannot exceed 50 characters." });
+  }
+
+  conversation.name = newName;
+  await conversation.save();
+
+  await notifyMany(
+    conversation.members
+      .filter((m) => idOf(m) !== idOf(req.user._id))
+      .map((m) => ({
+        recipient: m,
+        type: "groupRenamed",
+        content: `Group "${oldName}" was renamed to "${newName}" by ${req.user.username}.`,
+        relatedEntity: conversation._id,
+        relatedUser: req.user._id,
+      })),
+  );
+
+  await emitConversationToMembers(conversation._id, "groupDetailsUpdated");
+  res
+    .status(200)
+    .json(await loadConversationForUser(conversation._id, req.user._id));
+};
+exports.renameGroup = updateGroupName;
+exports.updateGroupName = updateGroupName;
+
 // Add User to Group
 exports.addToGroup = async (req, res) => {
   const { conversationId } = req.params;
-  const { userId: userIdToAdd } = req.body;
+  const { userId: userIdToAdd } = req.body || {};
 
-  if (
-    !mongoose.Types.ObjectId.isValid(conversationId) ||
-    !mongoose.Types.ObjectId.isValid(userIdToAdd)
-  ) {
-    return res.status(400).json({ message: "Invalid conversation or user ID" });
+  if (!isValidObjectId(userIdToAdd)) {
+    return res.status(400).json({ message: "Invalid user ID" });
   }
 
-  try {
-    const conversation = await Conversation.findById(conversationId)
-      .populate("members", "_id username")
-      .populate("admin", "_id username");
+  const conversation = await getAdminGroup(req, res, conversationId);
+  if (!conversation) return;
 
-    if (!conversation) {
-      return res.status(404).json({ message: "Conversation not found" });
-    }
-
-    const userToAdd = await User.findById(userIdToAdd);
-    if (!userToAdd) {
-      return res.status(404).json({ message: "User not found" });
-    }
-
-    // Rest of the logic...
-  } catch (error) {
-    console.error("Error in addToGroup:", error);
-    res.status(400).json({ message: error.message });
+  if (isMember(conversation, userIdToAdd)) {
+    return res.status(400).json({ message: "User is already a member." });
   }
+  const userToAdd = await User.findById(userIdToAdd).select(
+    "username blockedUsers",
+  );
+  if (!userToAdd) {
+    return res.status(404).json({ message: "User not found" });
+  }
+  if (userToAdd.blockedUsers.includes(req.user._id)) {
+    return res.status(403).json({ message: "This user has blocked you." });
+  }
+
+  conversation.members.addToSet(userIdToAdd);
+  await conversation.save();
+
+  joinUsersToConversationRoom([userIdToAdd], conversation._id);
+  const otherMemberIds = conversation.members
+    .map(idOf)
+    .filter((id) => id !== idOf(req.user._id) && id !== idOf(userIdToAdd));
+
+  await notifyMany([
+    {
+      recipient: userIdToAdd,
+      type: "userAddedToGroup",
+      content: `You were added to the group "${conversation.name}" by ${req.user.username}.`,
+      relatedEntity: conversation._id,
+      relatedUser: req.user._id,
+    },
+    ...otherMemberIds.map((id) => ({
+      recipient: id,
+      type: "groupMemberAdded",
+      content: `${userToAdd.username} was added to "${conversation.name}" by ${req.user.username}.`,
+      relatedEntity: conversation._id,
+      relatedUser: req.user._id,
+    })),
+  ]);
+
+  // The new member needs the whole conversation; existing members an update.
+  const full = await populateConversation(
+    Conversation.findById(conversation._id),
+  );
+  full.members.forEach((member) => {
+    emitToUsers(
+      [member._id],
+      idOf(member) === idOf(userIdToAdd)
+        ? "conversationAdded"
+        : "groupDetailsUpdated",
+      serializeForUser(full, member._id),
+    );
+  });
+
+  res
+    .status(200)
+    .json(await loadConversationForUser(conversation._id, req.user._id));
 };
-// Remove User from Group (Handles both admin removal and user leaving)
+
+// Remove User from Group (admin removal or leaving)
 exports.removeFromGroup = async (req, res) => {
   const { conversationId } = req.params;
-  const { userId: userIdToRemove } = req.body;
+  const { userId: userIdToRemove } = req.body || {};
 
-  try {
-    const conversation = await Conversation.findById(conversationId)
-      .populate("members", "_id username")
-      .populate("admin", "_id username");
-
-    if (!conversation) {
-      return res.status(404).json({ message: "Conversation not found" });
-    }
-    const isMember = conversation.members.some(
-      (member) => member._id.toString() === userIdToRemove.toString()
-    );
-    if (!isMember) {
-      return res
-        .status(400)
-        .json({ message: "User is not a member of this group." });
-    }
-
-    const isAdmin =
-      conversation.admin._id.toString() === req.user._id.toString();
-    const isRemovingSelf =
-      userIdToRemove.toString() === req.user._id.toString();
-
-    if (!isAdmin && !isRemovingSelf) {
-      return res
-        .status(403)
-        .json({ message: "Not authorized to remove this member." });
-    }
-
-    // Find the user object of the user being removed/leaving *before* removal
-    const removedUser = conversation.members.find(
-      (member) => member._id.toString() === userIdToRemove.toString()
-    );
-    if (!removedUser) {
-      // Should not happen if isMember is true, but good safeguard
-      console.warn(
-        "Removed user not found in conversation members during removeFromGroup."
-      );
-      // Proceed with removal but notification might be less specific
-    }
-
-    conversation.members.pull(userIdToRemove);
-    await conversation.save();
-
-    const io = getIo();
-
-    // --- Create Notifications ---
-    let notificationContent;
-    let notificationType;
-    let recipientIds = conversation.members.map((m) => m._id.toString()); // Remaining members are recipients
-
-    if (isRemovingSelf) {
-      // User is leaving the group
-      notificationContent = `${
-        removedUser?.username || "A member"
-      } left the group "${conversation.name}".`;
-      notificationType = "groupLeave";
-      // Recipients are the remaining members
-    } else {
-      // Admin is removing another user
-      const adminUser = await User.findById(req.user._id).select("username");
-      notificationContent = `${
-        removedUser?.username || "A member"
-      } was removed from the group "${conversation.name}" by ${
-        adminUser.username
-      }.`;
-      notificationType = "groupMemberRemoved";
-      // Recipients are the removed user AND the remaining members
-      recipientIds.push(userIdToRemove.toString()); // Add the removed user to recipients list for the notification
-    }
-
-    for (const recipientId of recipientIds) {
-      const notification = await Notification.create({
-        recipient: recipientId,
-        type: notificationType,
-        content: notificationContent,
-        relatedEntity: conversation._id,
-        relatedUser: req.user._id, // The user who performed the action (admin or the user who left)
-      });
-      console.log(`Created notification (${notificationType}):`, notification);
-      io.to(recipientId).emit("newNotification", notification); // Emit to recipient's room
-      console.log(
-        `Emitted 'newNotification' (${notificationType}) to user room: ${recipientId}`
-      );
-    }
-
-    // Re-fetch the updated conversation fully populated
-    const updatedConversation = await Conversation.findById(conversationId)
-      .populate("members", "-password")
-      .populate("admin", "-password");
-
-    res.status(200).json(updatedConversation);
-  } catch (error) {
-    console.error("Error in removeFromGroup:", error);
-    res.status(400).json({ message: error.message });
+  if (!isValidObjectId(userIdToRemove)) {
+    return res.status(400).json({ message: "Invalid user ID" });
   }
+  if (!isValidObjectId(conversationId)) {
+    return res.status(400).json({ message: "Invalid conversation ID" });
+  }
+
+  const conversation = await Conversation.findById(conversationId).populate(
+    "members",
+    "_id username",
+  );
+  if (!conversation) {
+    return res.status(404).json({ message: "Conversation not found" });
+  }
+  if (!conversation.isGroupChat) {
+    return res.status(400).json({ message: "This is not a group chat." });
+  }
+
+  const removedUser = conversation.members.find(
+    (m) => idOf(m) === userIdToRemove,
+  );
+  if (!removedUser) {
+    return res
+      .status(400)
+      .json({ message: "User is not a member of this group." });
+  }
+
+  const isAdmin = isGroupAdmin(conversation, req.user._id);
+  const isRemovingSelf = userIdToRemove === idOf(req.user._id);
+  if (!isAdmin && !isRemovingSelf) {
+    return res
+      .status(403)
+      .json({ message: "Not authorized to remove this member." });
+  }
+
+  const remainingIds = conversation.members
+    .map(idOf)
+    .filter((id) => id !== userIdToRemove);
+
+  removeUsersFromConversationRoom([userIdToRemove], conversation._id);
+  emitToUsers([userIdToRemove], "conversationDeleted", {
+    conversationId: conversation._id,
+  });
+
+  // Last member left: the group is gone.
+  if (remainingIds.length === 0) {
+    const files = await collectFileUrls(conversation._id);
+    await Message.deleteMany({ conversation: conversation._id });
+    await Conversation.findByIdAndDelete(conversation._id);
+    scheduleFileCleanup([...files, conversation.groupAvatar]);
+    return res.status(200).json({ _id: conversation._id, deleted: true });
+  }
+
+  const remainingAdmins = (conversation.admins || [])
+    .map(idOf)
+    .filter((id) => id !== userIdToRemove && remainingIds.includes(id));
+  const nextPrimaryAdmin =
+    idOf(conversation.admin) === userIdToRemove
+      ? remainingAdmins[0] || remainingIds[0]
+      : conversation.admin;
+  if (nextPrimaryAdmin && !remainingAdmins.includes(idOf(nextPrimaryAdmin))) {
+    remainingAdmins.push(idOf(nextPrimaryAdmin));
+  }
+
+  await Conversation.updateOne(
+    { _id: conversation._id },
+    {
+      $pull: { members: userIdToRemove, admins: userIdToRemove },
+      $set: { admin: nextPrimaryAdmin, admins: remainingAdmins },
+    },
+  );
+
+  const content = isRemovingSelf
+    ? `${removedUser.username} left the group "${conversation.name}".`
+    : `${removedUser.username} was removed from the group "${conversation.name}" by ${req.user.username}.`;
+
+  await notifyMany([
+    ...remainingIds
+      .filter((id) => id !== idOf(req.user._id))
+      .map((id) => ({
+        recipient: id,
+        type: isRemovingSelf ? "groupLeave" : "groupMemberRemoved",
+        content,
+        relatedEntity: conversation._id,
+        relatedUser: req.user._id,
+      })),
+    ...(isRemovingSelf
+      ? []
+      : [
+        {
+          recipient: userIdToRemove,
+          type: "groupMemberRemoved",
+          content,
+          relatedEntity: conversation._id,
+          relatedUser: req.user._id,
+        },
+      ]),
+  ]);
+
+  await emitConversationToMembers(conversation._id, "groupDetailsUpdated");
+  res
+    .status(200)
+    .json(await loadConversationForUser(conversation._id, req.user._id));
 };
 
 // Delete Group
 exports.deleteGroup = async (req, res) => {
   const { conversationId } = req.params;
-  const userId = req.user._id;
-  const session = await mongoose.startSession();
+  const conversation = await getAdminGroup(req, res, conversationId);
+  if (!conversation) return;
 
-  try {
-    session.startTransaction();
+  const memberIds = conversation.members.map(idOf);
+  const files = await collectFileUrls(conversation._id);
 
-    const conversation = await Conversation.findById(conversationId)
-      .populate("members", "_id username")
-      .populate("admin", "_id username")
-      .session(session);
+  await Message.deleteMany({ conversation: conversation._id });
+  await Conversation.findByIdAndDelete(conversation._id);
+  scheduleFileCleanup([...files, conversation.groupAvatar]);
+  removeUsersFromConversationRoom(memberIds, conversation._id);
 
-    if (!conversation) {
-      await session.abortTransaction();
-      session.endSession();
-      return res.status(404).json({ message: "Conversation not found" });
-    }
+  await notifyMany(
+    memberIds
+      .filter((id) => id !== idOf(req.user._id))
+      .map((id) => ({
+        recipient: id,
+        type: "groupDeleted",
+        content: `Group "${conversation.name}" was deleted by ${req.user.username}.`,
+        relatedEntity: conversation._id,
+        relatedUser: req.user._id,
+      })),
+  );
+  emitToUsers(memberIds, "conversationDeleted", {
+    conversationId: conversation._id,
+  });
 
-    const isAdmin = conversation.admin._id.toString() === userId.toString();
-    if (!isAdmin) {
-      await session.abortTransaction();
-      session.endSession();
-      return res
-        .status(403)
-        .json({ message: "Only the group admin can delete the group." });
-    }
-
-    const memberIds = conversation.members.map((member) =>
-      member._id.toString()
-    );
-    const groupName = conversation.name;
-    const adminUsername = conversation.admin.username;
-
-    await Message.deleteMany({ conversation: conversationId }, { session });
-    await Conversation.findByIdAndDelete(conversationId, { session });
-
-    const io = getIo();
-    const notificationContent = `Group "${groupName}" was deleted by ${adminUsername}.`;
-    const notificationType = "groupDeleted";
-
-    for (const memberId of memberIds) {
-      const notification = await Notification.create(
-        [
-          {
-            recipient: memberId,
-            type: notificationType,
-            content: notificationContent,
-            relatedEntity: conversationId,
-            relatedUser: userId,
-          },
-        ],
-        { session }
-      );
-      io.to(memberId).emit("newNotification", notification[0]);
-    }
-
-    await session.commitTransaction();
-    session.endSession();
-
-    res.status(200).json({ message: "Group deleted successfully" });
-  } catch (error) {
-    await session.abortTransaction();
-    session.endSession();
-    console.error("Error in deleteGroup:", error);
-    res.status(400).json({ message: error.message });
-  }
+  res.status(200).json({ message: "Group deleted successfully" });
 };
 
 // Mark all messages in a conversation as read
 exports.markAllAsRead = async (req, res) => {
   const { conversationId } = req.params;
+  const conversation = await getMemberConversation(req, res, conversationId);
+  if (!conversation) return;
+
   const userId = req.user._id;
+  const sendReceipts = req.user.privacy?.sendReadReceipts !== false;
 
-  try {
-    const conversation = await Conversation.findById(conversationId);
-    if (!conversation) {
-      return res.status(404).json({ message: "Conversation not found" });
-    }
+  // Always clear unread count for this viewer locally and across their open tabs.
+  setUserSetting(conversation, userId, { unreadClearedAt: new Date() });
+  await conversation.save({ timestamps: false });
+  emitToUsers([userId], "conversationRead", {
+    conversationId: conversation._id,
+    userId,
+    isSelfSync: true,
+  });
 
-    // Verify user is part of the conversation
-    if (!conversation.members.includes(userId)) {
-      return res.status(403).json({
-        message: "Not authorized to mark messages as read in this conversation",
-      });
-    }
-
-    // Update all messages in the conversation to include the user in readBy
+  if (sendReceipts || conversation.isGroupChat) {
+    const now = new Date();
     await Message.updateMany(
-      { conversation: conversationId, readBy: { $ne: userId } },
-      { $addToSet: { readBy: userId } }
+      { conversation: conversation._id, readBy: { $ne: userId } },
+      {
+        $addToSet: { readBy: userId },
+        $push: { readReceipts: { user: userId, readAt: now } },
+      },
     );
 
-    // Optionally update the lastMessage if needed, though the frontend handles this via Redux
-    if (conversation.lastMessage) {
-      const lastMessage = await Message.findById(conversation.lastMessage);
-      if (lastMessage && !lastMessage.readBy.includes(userId)) {
-        lastMessage.readBy.push(userId);
-        await lastMessage.save();
-      }
-    }
-
-    // Emit socket event to notify other users in the conversation
-    const io = req.app.get("io");
-    if (io) {
-      conversation.members.forEach((memberId) => {
-        if (memberId.toString() !== userId.toString()) {
-          io.to(memberId.toString()).emit("conversationRead", {
-            conversationId,
-            userId,
-          });
-        }
-      });
-    }
-
-    res.status(200).json({ message: "Messages marked as read" });
-  } catch (error) {
-    res.status(400).json({ message: error.message });
+    emitToUsers(
+      conversation.members.filter((m) => idOf(m) !== idOf(userId)),
+      "conversationRead",
+      { conversationId: conversation._id, userId, readAt: now },
+    );
   }
+
+  res.status(200).json({ message: "Messages marked as read" });
 };
+
 // Mark a specific message as read
 exports.markMessageAsRead = async (req, res) => {
   const { messageId } = req.params;
-  const userId = req.user._id;
-
-  try {
-    const updatedMessage = await Message.findByIdAndUpdate(
-      messageId,
-      { $addToSet: { readBy: userId } },
-      { new: true }
-    );
-
-    if (!updatedMessage) {
-      return res.status(404).json({ message: "Message not found" });
-    }
-
-    res.status(200).json(updatedMessage);
-  } catch (error) {
-    res.status(400).json({ message: error.message });
+  if (!isValidObjectId(messageId)) {
+    return res.status(400).json({ message: "Invalid message ID" });
   }
+
+  const message = await Message.findById(messageId).select("conversation readBy");
+  if (!message) {
+    return res.status(404).json({ message: "Message not found" });
+  }
+  const conversation = await getMemberConversation(
+    req,
+    res,
+    String(message.conversation),
+  );
+  if (!conversation) return;
+
+  setUserSetting(conversation, req.user._id, { unreadClearedAt: new Date() });
+  await conversation.save({ timestamps: false });
+
+  const sendReceipts = req.user.privacy?.sendReadReceipts !== false;
+  if (!sendReceipts && !conversation.isGroupChat) {
+    return res.status(200).json(message);
+  }
+
+  const now = new Date();
+  const alreadyRead = (message.readBy || []).some((id) => idOf(id) === idOf(req.user._id));
+  const updatedMessage = alreadyRead
+    ? await Message.findById(messageId)
+    : await Message.findByIdAndUpdate(
+        messageId,
+        {
+          $addToSet: { readBy: req.user._id },
+          $push: { readReceipts: { user: req.user._id, readAt: now } },
+        },
+        { new: true },
+      );
+
+  emitToUsers(
+    conversation.members.filter((m) => idOf(m) !== idOf(req.user._id)),
+    "messageRead",
+    {
+      messageId,
+      userId: req.user._id,
+      conversationId: conversation._id,
+      readAt: now,
+    },
+  );
+
+  res.status(200).json(updatedMessage);
 };
 
 // Get all group members
 exports.getGroupMembers = async (req, res) => {
-  const { conversationId } = req.params;
-
-  try {
-    const conversation = await Conversation.findById(conversationId)
-      .populate("members", "-password")
-      .populate("admin", "-password");
-
-    if (!conversation) {
-      return res.status(404).json({ message: "Conversation not found" });
-    }
-
-    res.status(200).json(conversation.members);
-  } catch (error) {
-    res.status(400).json({ message: error.message });
-  }
+  const conversation = await getMemberConversation(
+    req,
+    res,
+    req.params.conversationId,
+  );
+  if (!conversation) return;
+  await conversation.populate("members", MEMBER_FIELDS);
+  res.status(200).json(conversation.members);
 };
-// Get group avatar
+
 exports.getGroupAvatar = async (req, res) => {
-  const { conversationId } = req.params;
-
-  try {
-    const conversation = await Conversation.findById(conversationId);
-
-    if (!conversation) {
-      return res.status(404).json({ message: "Conversation not found" });
-    }
-
-    res.status(200).json({ groupAvatar: conversation.groupAvatar });
-  } catch (error) {
-    res.status(400).json({ message: error.message });
-  }
+  const conversation = await getMemberConversation(
+    req,
+    res,
+    req.params.conversationId,
+  );
+  if (!conversation) return;
+  res.status(200).json({ groupAvatar: conversation.groupAvatar });
 };
-// Update group avatar
-exports.updateGroupAvatar = async (req, res) => {
-  const { conversationId } = req.params;
-  const { groupAvatar } = req.body;
 
-  try {
-    const updatedConversation = await Conversation.findByIdAndUpdate(
-      conversationId,
-      { groupAvatar },
-      { new: true }
-    )
-      .populate("members", "-password")
-      .populate("admin", "-password");
-
-    if (!updatedConversation) {
-      return res.status(404).json({ message: "Conversation not found" });
-    }
-
-    res.status(200).json(updatedConversation);
-  } catch (error) {
-    res.status(400).json({ message: error.message });
-  }
-};
-// Get group name
 exports.getGroupName = async (req, res) => {
-  const { conversationId } = req.params;
-
-  try {
-    const conversation = await Conversation.findById(conversationId);
-
-    if (!conversation) {
-      return res.status(404).json({ message: "Conversation not found" });
-    }
-
-    res.status(200).json({ name: conversation.name });
-  } catch (error) {
-    res.status(400).json({ message: error.message });
-  }
+  const conversation = await getMemberConversation(
+    req,
+    res,
+    req.params.conversationId,
+  );
+  if (!conversation) return;
+  res.status(200).json({ name: conversation.name });
 };
-// Update group name
-exports.updateGroupName = async (req, res) => {
-  const { conversationId } = req.params;
-  const { name } = req.body;
 
-  try {
-    const updatedConversation = await Conversation.findByIdAndUpdate(
-      conversationId,
-      { name },
-      { new: true }
-    )
-      .populate("members", "-password")
-      .populate("admin", "-password");
-
-    if (!updatedConversation) {
-      return res.status(404).json({ message: "Conversation not found" });
-    }
-
-    res.status(200).json(updatedConversation);
-  } catch (error) {
-    res.status(400).json({ message: error.message });
-  }
-};
-// Get group admin
 exports.getGroupAdmin = async (req, res) => {
-  const { conversationId } = req.params;
+  const conversation = await getMemberConversation(
+    req,
+    res,
+    req.params.conversationId,
+  );
+  if (!conversation) return;
+  await conversation.populate("admin", MEMBER_FIELDS);
+  res.status(200).json(conversation.admin);
+};
 
-  try {
-    const conversation = await Conversation.findById(conversationId)
-      .populate("admin", "-password")
-      .populate("members", "-password");
+// Update group avatar (multipart upload field "avatar")
+exports.updateGroupAvatar = async (req, res) => {
+  const conversation = await getAdminGroup(req, res, req.params.conversationId);
+  if (!conversation) return;
 
-    if (!conversation) {
-      return res.status(404).json({ message: "Conversation not found" });
-    }
-
-    res.status(200).json(conversation.admin);
-  } catch (error) {
-    res.status(400).json({ message: error.message });
+  let newAvatar = null;
+  if (req.file) {
+    newAvatar = `/uploads/avatars/${req.file.filename}`;
+  } else if (
+    typeof req.body?.groupAvatar === "string" &&
+    req.body.groupAvatar.startsWith("/uploads/")
+  ) {
+    newAvatar = req.body.groupAvatar;
   }
+  if (!newAvatar) {
+    return res.status(400).json({ message: "An avatar image is required." });
+  }
+
+  const oldAvatar = conversation.groupAvatar;
+  conversation.groupAvatar = newAvatar;
+  await conversation.save();
+  if (oldAvatar && oldAvatar !== newAvatar) scheduleFileCleanup(oldAvatar);
+
+  await emitConversationToMembers(conversation._id, "groupDetailsUpdated");
+  res
+    .status(200)
+    .json(await loadConversationForUser(conversation._id, req.user._id));
 };
 
 exports.clearConversationMessages = async (req, res) => {
   const { conversationId } = req.params;
-  const userId = req.user._id;
+  const conversation = await getMemberConversation(req, res, conversationId);
+  if (!conversation) return;
 
-  try {
-    const conversation = await Conversation.findById(conversationId);
-    if (!conversation) {
-      return res.status(404).json({ message: "Conversation not found" });
+  const scope = req.query.scope === "everyone" ? "everyone" : "me";
+  if (scope === "everyone") {
+    if (conversation.isGroupChat && !isGroupAdmin(conversation, req.user._id)) {
+      return res.status(403).json({ message: "Only a group admin can clear this group for everyone." });
     }
+    const files = await collectFileUrls(conversation._id);
+    await Message.deleteMany({ conversation: conversation._id });
+    await Conversation.updateOne(
+      { _id: conversation._id },
+      { lastMessage: null },
+    );
+    scheduleFileCleanup(files);
 
-    if (!conversation.members.includes(userId)) {
-      return res
-        .status(403)
-        .json({ message: "Not authorized to clear this conversation" });
-    }
-
-    await Message.deleteMany({ conversation: conversationId });
-
-    await Conversation.findByIdAndUpdate(conversationId, { lastMessage: null });
-
-    const io = getIo();
-    io.to(conversationId).emit("conversationCleared", { conversationId });
-
-    res
-      .status(200)
-      .json({ message: "Conversation messages cleared successfully" });
-  } catch (error) {
-    console.error("Error in clearConversationMessages:", error);
-    res.status(400).json({ message: error.message });
+    emitToUsers(conversation.members, "conversationCleared", {
+      conversationId: conversation._id,
+    });
+    return res.status(200).json({ message: "Conversation cleared for everyone", scope: "everyone" });
   }
+
+  // Clear for current user only
+  const now = new Date();
+  setUserSetting(conversation, req.user._id, {
+    clearedBefore: now,
+    unreadClearedAt: now,
+  });
+  await conversation.save({ timestamps: false });
+  emitToUsers([req.user._id], "conversationCleared", {
+    conversationId: conversation._id,
+  });
+
+  res
+    .status(200)
+    .json({ message: "Conversation messages cleared for you", scope: "me" });
 };
+
 exports.deleteConversation = async (req, res) => {
   const { conversationId } = req.params;
-  const userId = req.user._id;
+  const conversation = await getMemberConversation(req, res, conversationId);
+  if (!conversation) return;
 
-  try {
-    // Validate conversationId
-    if (!mongoose.Types.ObjectId.isValid(conversationId)) {
-      return res.status(400).json({ message: "Invalid conversation ID" });
-    }
+  // Default to deleting for self in 1:1 chats unless ?scope=everyone is explicitly passed.
+  const scope =
+    req.query.scope === "everyone"
+      ? "everyone"
+      : req.query.scope === "me"
+        ? "me"
+        : conversation.isGroupChat
+          ? "everyone"
+          : "me";
 
-    const conversation = await Conversation.findById(conversationId)
-      .populate("members", "_id username")
-      .populate("admin", "_id username");
-
-    if (!conversation) {
-      return res.status(404).json({ message: "Conversation not found" });
-    }
-
-    if (
-      !conversation.members.some(
-        (member) => member._id.toString() === userId.toString()
-      )
-    ) {
-      return res
-        .status(403)
-        .json({ message: "Not authorized to delete this conversation" });
-    }
-
-    if (conversation.isGroupChat) {
-      const isAdmin = conversation.admin._id.toString() === userId.toString();
-      if (!isAdmin) {
-        return res
-          .status(403)
-          .json({ message: "Only the group admin can delete the group." });
-      }
-    }
-
-    const memberIds = conversation.members.map((member) =>
-      member._id.toString()
-    );
-    const conversationName = conversation.name || "Chat";
-    const user = await User.findById(userId).select("username");
-
-    await Message.deleteMany({ conversation: conversationId });
-    await Conversation.findByIdAndDelete(conversationId);
-
-    const io = getIo();
-    const notificationContent = `${conversationName} was deleted by ${user.username}.`;
-    const notificationType = conversation.isGroupChat
-      ? "groupDeleted"
-      : "conversationDeleted";
-
-    try {
-      const notifications = await Notification.insertMany(
-        memberIds.map((memberId) => ({
-          recipient: memberId,
-          type: notificationType,
-          content: notificationContent,
-          relatedEntity: conversationId,
-          relatedUser: userId,
-        }))
-      );
-
-      notifications.forEach((notification, index) => {
-        const memberId = memberIds[index];
-        try {
-          io.to(memberId).emit("newNotification", notification);
-          io.to(memberId).emit("conversationDeleted", { conversationId });
-        } catch (socketError) {
-          console.error(`Error emitting to member ${memberId}:`, socketError);
-        }
-      });
-    } catch (notificationError) {
-      console.error("Failed to create notifications:", notificationError);
-      // Optionally, you can decide to proceed or fail the request
-      // For now, we'll log the error but continue, since the conversation is already deleted
-    }
-
-    res.status(200).json({ message: "Conversation deleted successfully" });
-  } catch (error) {
-    console.error("Error in deleteConversation:", error);
-    res
-      .status(500)
-      .json({ message: "Server error while deleting conversation" });
+  if (scope === "me") {
+    const now = new Date();
+    setUserSetting(conversation, req.user._id, {
+      isHidden: true,
+      clearedBefore: now,
+      unreadClearedAt: now,
+      isPinned: false,
+    });
+    await conversation.save({ timestamps: false });
+    emitToUsers([req.user._id], "conversationDeleted", {
+      conversationId: conversation._id,
+    });
+    return res.status(200).json({ message: "Conversation deleted for you", scope: "me" });
   }
+
+  if (
+    conversation.isGroupChat &&
+    !isGroupAdmin(conversation, req.user._id)
+  ) {
+    return res
+      .status(403)
+      .json({ message: "Only a group admin can delete the group." });
+  }
+
+  const memberIds = conversation.members.map(idOf);
+  const files = await collectFileUrls(conversation._id);
+
+  await Message.deleteMany({ conversation: conversation._id });
+  await Conversation.findByIdAndDelete(conversation._id);
+  scheduleFileCleanup([...files, conversation.groupAvatar]);
+  removeUsersFromConversationRoom(memberIds, conversation._id);
+
+  const name = conversation.name || "Chat";
+  await notifyMany(
+    memberIds
+      .filter((id) => id !== idOf(req.user._id))
+      .map((id) => ({
+        recipient: id,
+        type: conversation.isGroupChat ? "groupDeleted" : "conversationDeleted",
+        content: `${name} was deleted by ${req.user.username}.`,
+        relatedEntity: conversation._id,
+        relatedUser: req.user._id,
+      })),
+  );
+  emitToUsers(memberIds, "conversationDeleted", {
+    conversationId: conversation._id,
+  });
+
+  res.status(200).json({ message: "Conversation deleted successfully" });
+};
+
+// Per-user preferences: stored in conversation.userSettings, not shared.
+const updateUserPreference = async (req, res, buildPatch) => {
+  const conversation = await getMemberConversation(
+    req,
+    res,
+    req.params.conversationId,
+  );
+  if (!conversation) return;
+
+  const patch = buildPatch(getUserSettings(conversation, req.user._id));
+  if (!patch) return res.status(400).json({ message: "Invalid value" });
+
+  setUserSetting(conversation, req.user._id, patch);
+  // Personal preferences must not reorder the chat for everyone.
+  await conversation.save({ timestamps: false });
+
+  const updated = await loadConversationForUser(conversation._id, req.user._id);
+  emitToUsers([req.user._id], "conversationUpdated", updated);
+  res.status(200).json(updated);
+};
+
+exports.updateConversationCategory = (req, res) =>
+  updateUserPreference(req, res, () => {
+    const category = req.body?.category || "personal";
+    return CATEGORIES.includes(category) ? { category } : null;
+  });
+
+exports.archiveConversation = (req, res) =>
+  updateUserPreference(req, res, (current) => ({
+    isArchived: !current.isArchived,
+  }));
+
+exports.pinConversation = (req, res) =>
+  updateUserPreference(req, res, (current) => ({
+    isPinned: !current.isPinned,
+  }));
+
+// GET /api/conversations/:conversationId/media
+// Everything shared in a chat, for the info panel: counts + the latest items.
+exports.getSharedMedia = async (req, res) => {
+  const conversation = await getMemberConversation(req, res, req.params.conversationId);
+  if (!conversation) return;
+
+  const LIMIT = 12;
+  const base = { conversation: conversation._id };
+  const isVoice = { type: "audio", fileName: /^voice-message/ };
+
+  const groups = {
+    photos: { ...base, type: "image" },
+    videos: { ...base, type: "video" },
+    files: { ...base, type: "file" },
+    audio: { ...base, type: "audio", fileName: { $not: /^voice-message/ } },
+    voice: { ...base, ...isVoice },
+    links: { ...base, type: "text", content: /https?:\/\/\S+/ },
+  };
+
+  const entries = await Promise.all(
+    Object.entries(groups).map(async ([key, query]) => {
+      const [count, items] = await Promise.all([
+        Message.countDocuments(query),
+        Message.find(query)
+          .sort({ timestamp: -1 })
+          .limit(LIMIT)
+          .select("fileUrl fileName fileSize content timestamp")
+          .lean(),
+      ]);
+      const shaped =
+        key === "links"
+          ? items.map((m) => ({ _id: m._id, url: m.content.match(/https?:\/\/\S+/)[0], timestamp: m.timestamp }))
+          : items.map(({ content, ...rest }) => rest);
+      return [key, { count, items: shaped }];
+    }),
+  );
+
+  res.json(Object.fromEntries(entries));
+};
+
+// PUT /api/conversations/:conversationId/mute  { muted?: boolean, durationMinutes?: number | null }
+exports.muteConversation = (req, res) =>
+  updateUserPreference(req, res, (current) => {
+    const nextMuted =
+      req.body?.muted !== undefined ? Boolean(req.body.muted) : !current.isMuted;
+    if (!nextMuted) return { isMuted: false, mutedUntil: null };
+    const mins = Number(req.body?.durationMinutes);
+    const mutedUntil =
+      Number.isFinite(mins) && mins > 0
+        ? new Date(Date.now() + mins * 60 * 1000)
+        : null;
+    return { isMuted: true, mutedUntil };
+  });
+
+// PUT /api/conversations/:conversationId/draft  { draft, draftReplyTo? }
+exports.saveDraft = (req, res) =>
+  updateUserPreference(req, res, () => {
+    const draft = typeof req.body?.draft === "string" ? req.body.draft.slice(0, 5000) : "";
+    const draftReplyTo =
+      req.body?.draftReplyTo && isValidObjectId(req.body.draftReplyTo)
+        ? req.body.draftReplyTo
+        : null;
+    return { draft, draftReplyTo };
+  });
+
+// PUT /api/conversations/:conversationId/disappearing  { duration: seconds (0 = off) }
+exports.setDisappearingDuration = async (req, res) => {
+  const conversation = await getMemberConversation(req, res, req.params.conversationId);
+  if (!conversation) return;
+
+  if (conversation.isGroupChat && !isGroupAdmin(conversation, req.user._id)) {
+    return res.status(403).json({ message: "Only a group admin can change disappearing messages." });
+  }
+
+  const ALLOWED_DURATIONS = [0, 30, 300, 3600, 86400, 604800];
+  const duration = Number(req.body?.duration ?? 0);
+  if (!ALLOWED_DURATIONS.includes(duration)) {
+    return res.status(400).json({ message: "Unsupported disappearing message timer." });
+  }
+
+  conversation.disappearingDuration = duration;
+  await conversation.save({ timestamps: false });
+  await emitConversationToMembers(conversation._id, "groupDetailsUpdated");
+  res.json(await loadConversationForUser(conversation._id, req.user._id));
+};
+
+// PUT /api/conversations/:conversationId/messages/:messageId/pin
+exports.togglePinMessage = async (req, res) => {
+  const { conversationId, messageId } = req.params;
+  const conversation = await getMemberConversation(req, res, conversationId);
+  if (!conversation) return;
+
+  if (!isValidObjectId(messageId)) {
+    return res.status(400).json({ message: "Invalid message ID" });
+  }
+  const message = await Message.findOne({ _id: messageId, conversation: conversation._id });
+  if (!message) return res.status(404).json({ message: "Message not found" });
+
+  if (conversation.isGroupChat && !isGroupAdmin(conversation, req.user._id)) {
+    return res.status(403).json({ message: "Only a group admin can pin messages." });
+  }
+
+  const existingIdx = (conversation.pinnedMessages || []).findIndex(
+    (p) => idOf(p.message) === String(messageId),
+  );
+  if (existingIdx >= 0) {
+    conversation.pinnedMessages.splice(existingIdx, 1);
+  } else {
+    conversation.pinnedMessages.unshift({
+      message: message._id,
+      pinnedBy: req.user._id,
+      pinnedAt: new Date(),
+    });
+    if (conversation.pinnedMessages.length > 10) {
+      conversation.pinnedMessages = conversation.pinnedMessages.slice(0, 10);
+    }
+  }
+  await conversation.save({ timestamps: false });
+  await emitConversationToMembers(conversation._id, "groupDetailsUpdated");
+  res.json(await loadConversationForUser(conversation._id, req.user._id));
+};
+
+// PUT /api/conversations/group/:conversationId/admins  { userId, isAdmin }
+exports.updateGroupAdmins = async (req, res) => {
+  const conversation = await getAdminGroup(req, res, req.params.conversationId);
+  if (!conversation) return;
+
+  const { userId: targetId, isAdmin: makeAdmin } = req.body || {};
+  if (!isValidObjectId(targetId) || !isMember(conversation, targetId)) {
+    return res.status(400).json({ message: "Target user must be a group member." });
+  }
+
+  const adminSet = new Set((conversation.admins || []).map(idOf));
+  if (conversation.admin) adminSet.add(idOf(conversation.admin));
+
+  if (makeAdmin) {
+    adminSet.add(String(targetId));
+  } else {
+    if (adminSet.size <= 1 && adminSet.has(String(targetId))) {
+      return res.status(400).json({ message: "A group must have at least one admin." });
+    }
+    adminSet.delete(String(targetId));
+  }
+
+  const nextAdmins = [...adminSet];
+  conversation.admins = nextAdmins;
+  conversation.admin = nextAdmins[0];
+  await conversation.save();
+
+  await emitConversationToMembers(conversation._id, "groupDetailsUpdated");
+  res.json(await loadConversationForUser(conversation._id, req.user._id));
+};
+
+// PUT /api/conversations/group/:conversationId/settings  { onlyAdminsCanPost }
+exports.updateGroupSettings = async (req, res) => {
+  const conversation = await getAdminGroup(req, res, req.params.conversationId);
+  if (!conversation) return;
+
+  if (typeof req.body?.onlyAdminsCanPost === "boolean") {
+    conversation.onlyAdminsCanPost = req.body.onlyAdminsCanPost;
+  }
+  await conversation.save();
+  await emitConversationToMembers(conversation._id, "groupDetailsUpdated");
+  res.json(await loadConversationForUser(conversation._id, req.user._id));
+};
+
+// POST /api/conversations/group/:conversationId/invite-link
+exports.generateInviteLink = async (req, res) => {
+  const conversation = await getAdminGroup(req, res, req.params.conversationId);
+  if (!conversation) return;
+
+  conversation.inviteCode = crypto.randomBytes(6).toString("base64url");
+  conversation.inviteCodeCreatedAt = new Date();
+  await conversation.save();
+
+  await emitConversationToMembers(conversation._id, "groupDetailsUpdated");
+  res.json(await loadConversationForUser(conversation._id, req.user._id));
+};
+
+// DELETE /api/conversations/group/:conversationId/invite-link
+exports.revokeInviteLink = async (req, res) => {
+  const conversation = await getAdminGroup(req, res, req.params.conversationId);
+  if (!conversation) return;
+
+  conversation.inviteCode = undefined;
+  conversation.inviteCodeCreatedAt = undefined;
+  await conversation.save();
+
+  await emitConversationToMembers(conversation._id, "groupDetailsUpdated");
+  res.json(await loadConversationForUser(conversation._id, req.user._id));
+};
+
+// GET /api/conversations/invite/:inviteCode
+exports.previewInvite = async (req, res) => {
+  const code = typeof req.params.inviteCode === "string" ? req.params.inviteCode.trim() : "";
+  if (!code) return res.status(400).json({ message: "Invalid invite code." });
+
+  const conversation = await Conversation.findOne({ isGroupChat: true, inviteCode: code })
+    .select("name groupAvatar members isGroupChat inviteCode")
+    .populate("members", "username avatar firstName lastName");
+  if (!conversation) return res.status(404).json({ message: "Invite link is invalid or revoked." });
+
+  res.json({
+    _id: conversation._id,
+    name: conversation.name,
+    groupAvatar: conversation.groupAvatar,
+    memberCount: conversation.members.length,
+    isMember: isMember(conversation, req.user._id),
+  });
+};
+
+// POST /api/conversations/invite/:inviteCode/join
+exports.joinByInvite = async (req, res) => {
+  const code = typeof req.params.inviteCode === "string" ? req.params.inviteCode.trim() : "";
+  if (!code) return res.status(400).json({ message: "Invalid invite code." });
+
+  const conversation = await Conversation.findOne({ isGroupChat: true, inviteCode: code });
+  if (!conversation) return res.status(404).json({ message: "Invite link is invalid or revoked." });
+
+  if (!isMember(conversation, req.user._id)) {
+    conversation.members.addToSet(req.user._id);
+    await conversation.save();
+    joinUsersToConversationRoom([req.user._id], conversation._id);
+
+    const full = await populateConversation(Conversation.findById(conversation._id));
+    full.members.forEach((member) => {
+      emitToUsers(
+        [member._id],
+        idOf(member) === idOf(req.user._id) ? "conversationAdded" : "groupDetailsUpdated",
+        serializeForUser(full, member._id),
+      );
+    });
+  }
+
+  res.json(await loadConversationForUser(conversation._id, req.user._id));
 };

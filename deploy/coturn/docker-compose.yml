@@ -1,0 +1,30 @@
+# TURN server for calls and meetings. Needs a machine with a public IP.
+#   1. Set TURN_SECRET and PUBLIC_IP below (or in a .env next to this file).
+#   2. docker compose up -d
+#   3. In backend/.env:
+#        TURN_URLS=turn:<PUBLIC_IP>:3478?transport=udp,turn:<PUBLIC_IP>:3478?transport=tcp
+#        TURN_SECRET=<the same secret>
+#   4. Open UDP+TCP 3478 and UDP 49160-49200 in the firewall.
+services:
+  coturn:
+    image: coturn/coturn:4.6
+    network_mode: host
+    restart: unless-stopped
+    command:
+      - -n
+      - --listening-port=3478
+      - --min-port=49160
+      - --max-port=49200
+      - --external-ip=${PUBLIC_IP:?set PUBLIC_IP}
+      - --realm=orbit
+      - --use-auth-secret
+      - --static-auth-secret=${TURN_SECRET:?set TURN_SECRET}
+      - --no-multicast-peers
+      - --no-cli
+      - --fingerprint
+      - --log-file=stdout
+      # Never let the relay reach private networks.
+      - --denied-peer-ip=10.0.0.0-10.255.255.255
+      - --denied-peer-ip=172.16.0.0-172.31.255.255
+      - --denied-peer-ip=192.168.0.0-192.168.255.255
+      - --denied-peer-ip=127.0.0.0-127.255.255.255

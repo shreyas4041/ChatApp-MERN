@@ -1,322 +1,463 @@
-import React, { useState, useRef, useEffect, useCallback } from "react";
-import { useSelector, useDispatch } from "react-redux";
+import React, { useEffect, useRef, useState } from "react";
+import { useDispatch, useSelector } from "react-redux";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { Ban, Bell, Camera, Check, ChevronRight, Laptop, LogOut, Moon, Monitor, Palette, Shield, Sun, User } from "lucide-react";
+import { toast } from "react-toastify";
+import DevicesPanel from "../components/Settings/DevicesPanel";
+import { Alert, Avatar, Button, IconButton, Input, Select, cn, PageCard, PageBody, PageHeader } from "../components/ui";
+import { updatePrivacySettings, updateUserProfile } from "../redux/actions/userActions";
+import { setAccent, setTheme } from "../redux/actions/themeActions";
+import { logout } from "../redux/actions/authActions";
+import { useTranslation } from "../i18n";
+import { promptInstallApp, subscribeInstallPrompt } from "../utils/pwa";
 import {
-  Avatar,
-  Button,
-  IconButton,
-  Typography,
-  Box,
-  CircularProgress,
-  Alert,
-  Tooltip,
-  TextField,
-  FormControl,
-  InputLabel,
-  Select,
-  MenuItem,
-  Switch,
-  FormControlLabel,
-  Divider,
-  List,
-  ListItem,
-  ListItemText,
-  ListItemSecondaryAction,
-} from "@mui/material";
-import EditIcon from "@mui/icons-material/Edit";
-import DarkModeIcon from "@mui/icons-material/DarkMode";
-import LightModeIcon from "@mui/icons-material/LightMode";
-import LanguageIcon from "@mui/icons-material/Language";
-import NotificationsIcon from "@mui/icons-material/Notifications";
-import SecurityIcon from "@mui/icons-material/Security";
-import HelpIcon from "@mui/icons-material/Help";
-import { updateUserProfile } from "../redux/actions/userActions";
-import { toggleTheme } from "../redux/actions/themeActions";
-import { useNavigate } from "react-router-dom";
-import { API_URL } from "../api";
+  disableDesktopAndPushNotifications,
+  enableDesktopAndPushNotifications,
+  isDesktopNotificationsEnabled,
+} from "../services/notificationClient";
 
-const getAvatarUrl = (avatarDbValue) => {
-  const backendBaseUrl =
-    API_URL?.replace("/api", "") || "http://localhost:8080";
+const SECTIONS = [
+  { value: "profile", label: "Profile", icon: User },
+  { value: "privacy", label: "Privacy & Alerts", icon: Shield },
+  { value: "appearance", label: "Appearance", icon: Palette },
+  { value: "devices", label: "Devices", icon: Laptop },
+];
 
-  if (!avatarDbValue) {
-    return `${backendBaseUrl}/uploads/default.jpg`;
-  }
+const THEME_OPTIONS = [
+  { value: "light", label: "Light", icon: Sun },
+  { value: "dark", label: "Dark", icon: Moon },
+  { value: "system", label: "System", icon: Monitor },
+];
 
-  if (avatarDbValue.startsWith("/uploads/")) {
-    return `${backendBaseUrl}${avatarDbValue}`;
-  }
+// Swatch colours shown in the picker (the real values live in index.css).
+const ACCENT_OPTIONS = [
+  { value: "vynora", label: "Vynora Indigo", swatch: "#4F46E5" },
+  { value: "aurora", label: "Aurora Teal", swatch: "#0D9488" },
+  { value: "emerald", label: "Emerald", swatch: "#10b981" },
+  { value: "sky", label: "Sky", swatch: "#0ea5e9" },
+  { value: "rose", label: "Rose", swatch: "#f43f5e" },
+  { value: "amber", label: "Amber", swatch: "#f59e0b" },
+];
 
-  if (avatarDbValue === "default.jpg") {
-    return `${backendBaseUrl}/uploads/default.jpg`;
-  }
+const ProfileTab = () => {
+  const dispatch = useDispatch();
+  const user = useSelector((state) => state.auth.user);
+  const { profileLoading } = useSelector((state) => state.users);
+  const fileInputRef = useRef(null);
 
-  if (
-    avatarDbValue.startsWith("http://") ||
-    avatarDbValue.startsWith("https://")
-  ) {
-    return avatarDbValue;
-  }
+  const [form, setForm] = useState({
+    firstName: user?.firstName || "",
+    lastName: user?.lastName || "",
+    username: user?.username || "",
+    email: user?.email || "",
+    phone: user?.phone || "",
+    gender: user?.gender || "",
+  });
+  const [avatarFile, setAvatarFile] = useState(null);
+  const [avatarPreview, setAvatarPreview] = useState(null);
+  const [password, setPassword] = useState({ next: "", confirm: "" });
+  const [passwordError, setPasswordError] = useState("");
 
-  console.warn("Unexpected avatar path format:", avatarDbValue);
-  return `${backendBaseUrl}/uploads/default.jpg`;
+  useEffect(() => () => avatarPreview && URL.revokeObjectURL(avatarPreview), [avatarPreview]);
+
+  const onChange = (e) => setForm({ ...form, [e.target.name]: e.target.value });
+
+  const onPickFile = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setAvatarFile(file);
+    setAvatarPreview(URL.createObjectURL(file));
+    e.target.value = null;
+  };
+
+  const save = async (e) => {
+    e.preventDefault();
+
+    if (password.next || password.confirm) {
+      if (password.next.length < 6) return setPasswordError("Password must be at least 6 characters.");
+      if (password.next !== password.confirm) return setPasswordError("Passwords do not match.");
+    }
+    setPasswordError("");
+
+    const data = new FormData();
+    Object.entries(form).forEach(([key, value]) => data.append(key, value));
+    if (avatarFile) data.append("avatar", avatarFile);
+    if (password.next) data.append("password", password.next);
+
+    const ok = await dispatch(updateUserProfile(data));
+    if (ok) {
+      setAvatarFile(null);
+      setPassword({ next: "", confirm: "" });
+    }
+  };
+
+  return (
+    <form onSubmit={save}>
+      <div className="mb-7 flex items-center gap-5">
+        <div className="relative">
+          <Avatar
+            size={88}
+            name={user?.username}
+            src={avatarPreview ? undefined : user?.avatar}
+            rawSrc={avatarPreview || undefined}
+          />
+          <IconButton
+            tone="solid"
+            size="sm"
+            label="Change photo"
+            onClick={() => fileInputRef.current?.click()}
+            className="absolute -bottom-1 -right-1 ring-4 ring-surface"
+          >
+            <Camera size={15} />
+          </IconButton>
+          <input
+            ref={fileInputRef}
+            type="file"
+            hidden
+            accept="image/png,image/jpeg,image/gif,image/webp"
+            onChange={onPickFile}
+          />
+        </div>
+        <div className="min-w-0">
+          <p className="truncate text-lg font-semibold text-ink">
+            {user?.firstName} {user?.lastName}
+          </p>
+          <p className="truncate text-sm text-muted">@{user?.username}</p>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <Input label="First name" name="firstName" value={form.firstName} onChange={onChange} />
+        <Input label="Last name" name="lastName" value={form.lastName} onChange={onChange} />
+        <Input label="Username" name="username" value={form.username} onChange={onChange} />
+        <Select label="Gender" name="gender" value={form.gender} onChange={onChange}>
+          <option value="">Prefer not to say</option>
+          <option value="male">Male</option>
+          <option value="female">Female</option>
+          <option value="other">Other</option>
+        </Select>
+        <Input label="Email" name="email" type="email" value={form.email} onChange={onChange} />
+        <Input
+          label="Mobile number"
+          name="phone"
+          type="tel"
+          placeholder="+919876543210"
+          hint="With country code. You can log in with it."
+          value={form.phone}
+          onChange={onChange}
+        />
+      </div>
+
+      <h3 className="mb-1 mt-9 font-semibold text-ink">Change password</h3>
+      <p className="mb-4 text-sm text-muted">
+        Leave blank to keep your current password. Changing it logs you out of all other devices.
+      </p>
+      {passwordError && <Alert className="mb-4">{passwordError}</Alert>}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <Input
+          label="New password"
+          type="password"
+          autoComplete="new-password"
+          value={password.next}
+          onChange={(e) => setPassword({ ...password, next: e.target.value })}
+        />
+        <Input
+          label="Confirm new password"
+          type="password"
+          autoComplete="new-password"
+          value={password.confirm}
+          onChange={(e) => setPassword({ ...password, confirm: e.target.value })}
+        />
+      </div>
+
+      <Button type="submit" size="lg" loading={profileLoading} className="mt-8 min-w-[10rem]">
+        Save changes
+      </Button>
+    </form>
+  );
+};
+
+const AppearanceTab = () => {
+  const dispatch = useDispatch();
+  const { preference, mode, accent } = useSelector((state) => state.theme);
+  const { lang, setLang, languages, t } = useTranslation();
+  const [canInstall, setCanInstall] = useState(false);
+
+  useEffect(() => subscribeInstallPrompt(setCanInstall), []);
+
+  return (
+    <div className="flex flex-col gap-9">
+      <section>
+        <h2 className="text-lg font-semibold text-ink">{t("settings.language")}</h2>
+        <p className="mb-4 text-sm text-muted">{t("settings.languageHint")}</p>
+        <div role="radiogroup" aria-label={t("settings.language")} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          {languages.map((item) => {
+            const selected = lang === item.code;
+            return (
+              <button
+                key={item.code}
+                role="radio"
+                aria-checked={selected}
+                onClick={() => setLang(item.code)}
+                className={cn(
+                  "flex items-center justify-between rounded-2xl border-2 p-4 text-left transition",
+                  selected ? "border-accent bg-accent/5 text-accent" : "border-line text-ink hover:bg-elevated",
+                )}
+              >
+                <div>
+                  <span className="block font-semibold">{item.nativeLabel}</span>
+                  <span className="text-xs text-muted">{item.label}</span>
+                </div>
+                {selected && <Check size={18} />}
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {canInstall && (
+        <section className="flex items-center justify-between gap-4 rounded-2xl border border-line p-4">
+          <div>
+            <p className="font-semibold text-ink">{t("pwa.install")}</p>
+            <p className="text-xs text-muted">Install Vynora on your phone or desktop with offline support.</p>
+          </div>
+          <Button onClick={() => promptInstallApp()}>{t("pwa.install")}</Button>
+        </section>
+      )}
+      <section>
+        <h2 className="text-lg font-semibold text-ink">Theme</h2>
+        <p className="mb-4 text-sm text-muted">
+          "System" follows your device setting{preference === "system" ? ` (currently ${mode})` : ""}.
+        </p>
+        <div role="radiogroup" aria-label="Theme" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          {THEME_OPTIONS.map(({ value, label, icon: Icon }) => {
+            const selected = preference === value;
+            return (
+              <button
+                key={value}
+                role="radio"
+                aria-checked={selected}
+                onClick={() => dispatch(setTheme(value))}
+                className={cn(
+                  "flex items-center gap-3 rounded-2xl border-2 p-4 text-left transition",
+                  selected ? "border-accent bg-accent/5 text-accent" : "border-line text-ink hover:bg-elevated",
+                )}
+              >
+                <Icon size={20} />
+                <span className="flex-1 font-semibold">{label}</span>
+                {selected && <Check size={18} />}
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      <section>
+        <h2 className="text-lg font-semibold text-ink">Accent colour</h2>
+        <p className="mb-4 text-sm text-muted">Used for buttons, your messages and highlights.</p>
+        <div role="radiogroup" aria-label="Accent colour" className="flex flex-wrap gap-3">
+          {ACCENT_OPTIONS.map(({ value, label, swatch }) => (
+            <button
+              key={value}
+              role="radio"
+              aria-checked={accent === value}
+              aria-label={label}
+              title={label}
+              onClick={() => dispatch(setAccent(value))}
+              className={cn(
+                "grid h-11 w-11 place-items-center rounded-full ring-offset-2 ring-offset-surface transition",
+                accent === value ? "ring-2 ring-ink" : "hover:scale-110",
+              )}
+              style={{ backgroundColor: swatch }}
+            >
+              {accent === value && <Check size={18} className="text-white" />}
+            </button>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+};
+
+const PrivacyTab = () => {
+  const dispatch = useDispatch();
+  const user = useSelector((state) => state.auth.user);
+  const [privacy, setPrivacy] = useState({
+    showOnlineStatus: user?.privacy?.showOnlineStatus || "everyone",
+    showLastSeen: user?.privacy?.showLastSeen || "everyone",
+    sendReadReceipts: user?.privacy?.sendReadReceipts !== false,
+  });
+  const [saving, setSaving] = useState(false);
+  const [alertsOn, setAlertsOn] = useState(() => isDesktopNotificationsEnabled());
+
+  const savePrivacy = async (patch) => {
+    const next = { ...privacy, ...patch };
+    setPrivacy(next);
+    setSaving(true);
+    await dispatch(updatePrivacySettings(next));
+    setSaving(false);
+  };
+
+  const toggleAlerts = async () => {
+    try {
+      if (alertsOn) {
+        await disableDesktopAndPushNotifications();
+        setAlertsOn(false);
+        toast.info("Desktop & push notifications turned off.");
+      } else {
+        const res = await enableDesktopAndPushNotifications();
+        setAlertsOn(true);
+        toast.success(
+          res.push
+            ? "Desktop & push notifications enabled!"
+            : "Desktop notifications enabled!",
+        );
+      }
+    } catch (err) {
+      toast.error(err.message);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-8">
+      <section>
+        <h2 className="text-lg font-semibold text-ink">Privacy</h2>
+        <p className="mb-4 text-sm text-muted">
+          Control who can see your activity and read ticks.
+        </p>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <Select
+            label="Who can see when I'm online"
+            value={privacy.showOnlineStatus}
+            disabled={saving}
+            onChange={(e) => savePrivacy({ showOnlineStatus: e.target.value })}
+          >
+            <option value="everyone">Everyone</option>
+            <option value="friends">Friends only</option>
+            <option value="nobody">Nobody</option>
+          </Select>
+          <Select
+            label="Who can see my last seen"
+            value={privacy.showLastSeen}
+            disabled={saving}
+            onChange={(e) => savePrivacy({ showLastSeen: e.target.value })}
+          >
+            <option value="everyone">Everyone</option>
+            <option value="friends">Friends only</option>
+            <option value="nobody">Nobody</option>
+          </Select>
+        </div>
+        <label className="mt-5 flex cursor-pointer items-center justify-between gap-4 rounded-2xl border border-line p-4">
+          <div>
+            <p className="font-semibold text-ink">Read receipts</p>
+            <p className="text-xs text-muted">
+              Let people in 1:1 chats see when you have read their messages.
+            </p>
+          </div>
+          <input
+            type="checkbox"
+            checked={privacy.sendReadReceipts}
+            disabled={saving}
+            onChange={(e) => savePrivacy({ sendReadReceipts: e.target.checked })}
+            className="h-5 w-5 rounded border-line text-accent"
+          />
+        </label>
+      </section>
+
+      <section>
+        <h2 className="text-lg font-semibold text-ink">Desktop &amp; push notifications</h2>
+        <p className="mb-4 text-sm text-muted">
+          Receive alerts for new messages and calls even when the tab is in the background.
+        </p>
+        <div className="flex items-center justify-between gap-4 rounded-2xl border border-line p-4">
+          <div className="flex items-center gap-3">
+            <span className="grid h-10 w-10 place-items-center rounded-xl bg-accent/10 text-accent">
+              <Bell size={19} />
+            </span>
+            <div>
+              <p className="font-semibold text-ink">
+                {alertsOn ? "Notifications enabled" : "Notifications off"}
+              </p>
+              <p className="text-xs text-muted">
+                Browser permission: {typeof Notification !== "undefined" ? Notification.permission : "unavailable"}
+              </p>
+            </div>
+          </div>
+          <Button variant={alertsOn ? "outline" : "solid"} onClick={toggleAlerts}>
+            {alertsOn ? "Turn off" : "Enable"}
+          </Button>
+        </div>
+      </section>
+    </div>
+  );
 };
 
 const ProfileSettings = () => {
   const dispatch = useDispatch();
   const navigate = useNavigate();
-  const { user, profileLoading, profileError, profileUpdated } = useSelector(
-    (state) => state.auth
-  );
-  const { mode: themeMode } = useSelector((state) => state.theme);
+  const [params, setParams] = useSearchParams();
+  const { t } = useTranslation();
 
-  const [username, setUsername] = useState(user?.username || "");
-  const [email, setEmail] = useState(user?.email || "");
-  const [language, setLanguage] = useState(localStorage.getItem("language") || "en");
-  const [notifications, setNotifications] = useState(
-    localStorage.getItem("notifications") !== "false"
-  );
-  const [selectedFile, setSelectedFile] = useState(null);
-  const fileInputRef = useRef(null);
-
-  useEffect(() => {
-    if (profileUpdated) {
-      setSelectedFile(null);
-    }
-  }, [profileUpdated, dispatch]);
-
-  const handleFileSelect = (e) => {
-    const file = e.target.files[0];
-    if (file) setSelectedFile(file);
-    if (e.target) e.target.value = null;
-  };
-
-  const handleUpload = async () => {
-    const formData = new FormData();
-
-    if (selectedFile) {
-      formData.append("avatar", selectedFile);
-    }
-
-    formData.append("username", username);
-    formData.append("email", email);
-
-    dispatch(updateUserProfile(formData));
-  };
-
-  const handleThemeToggle = () => {
-    dispatch(toggleTheme());
-  };
-
-  const handleLanguageChange = (lang) => {
-    setLanguage(lang);
-    localStorage.setItem("language", lang);
-  };
-
-  const handleNotificationToggle = () => {
-    const newValue = !notifications;
-    setNotifications(newValue);
-    localStorage.setItem("notifications", newValue.toString());
-  };
-
-  if (!user) {
-    return <CircularProgress />;
-  }
-
-  const avatarSrc = getAvatarUrl(user.avatar);
+  const requested = params.get("tab");
+  const tab = SECTIONS.some((s) => s.value === requested) ? requested : "profile";
 
   return (
-    <Box sx={{ maxWidth: 500, mx: "auto", mt: 0, p: 2, textAlign: "center" }}>
-      <Typography variant="h5" gutterBottom>
-        Settings
-      </Typography>
-      {profileError && (
-        <Alert severity="error" sx={{ mb: 2 }}>
-          {profileError}
-        </Alert>
-      )}
-      <Box sx={{ position: "relative", display: "inline-block", mb: 2 }}>
-        <Avatar
-          src={selectedFile ? URL.createObjectURL(selectedFile) : avatarSrc}
-          alt={user.username}
-          sx={{ width: 120, height: 120 }}
-        />
-        <Tooltip title="Change profile picture">
-          <IconButton
-            onClick={() => fileInputRef.current?.click()}
-            sx={{
-              position: "absolute",
-              bottom: 0,
-              right: 0,
-              backgroundColor: "rgba(255,255,255,0.8)",
-              "&:hover": {
-                backgroundColor: "rgba(255,255,255,1)",
-              },
-            }}
-            size="small"
+    <PageCard>
+      <PageBody>
+        <PageHeader title={t("settings.title")} subtitle={t("settings.subtitle")} />
+
+        <div className="flex flex-col gap-5 md:flex-row md:items-start">
+          {/* Section menu: a column beside the content, a row on phones. */}
+          <nav
+            aria-label="Settings sections"
+            className="no-scrollbar flex gap-1 overflow-x-auto rounded-3xl bg-elevated p-2 md:w-56 md:shrink-0 md:flex-col"
           >
-            <EditIcon />
-          </IconButton>
-        </Tooltip>
-        <input
-          type="file"
-          ref={fileInputRef}
-          style={{ display: "none" }}
-          onChange={handleFileSelect}
-          accept="image/*"
-        />
-      </Box>
-      {selectedFile && (
-        <Typography variant="subtitle2" sx={{ mb: 1 }}>
-          Selected File: {selectedFile.name}
-        </Typography>
-      )}
-      <TextField
-        label="Email"
-        type="email"
-        fullWidth
-        margin="normal"
-        value={email}
-        onChange={(e) => setEmail(e.target.value)}
-        variant="outlined"
-        size="small"
-        disabled
-      />
-      <TextField
-        label="Username"
-        type="text"
-        fullWidth
-        margin="normal"
-        value={username}
-        onChange={(e) => setUsername(e.target.value)}
-        variant="outlined"
-        size="small"
-      />
-      <Button
-        variant="contained"
-        color="primary"
-        onClick={handleUpload}
-        disabled={
-          profileLoading ||
-          (!selectedFile &&
-            username === user?.username &&
-            email === user?.email)
-        }
-        startIcon={
-          profileLoading ? <CircularProgress size={20} color="inherit" /> : null
-        }
-        sx={{ mt: 2 }}
-      >
-        Update Profile
-      </Button>
+            {SECTIONS.map(({ value, label, icon: Icon }) => (
+              <button
+                key={value}
+                type="button"
+                aria-current={tab === value ? "page" : undefined}
+                onClick={() => setParams({ tab: value }, { replace: true })}
+                className={cn(
+                  "flex shrink-0 items-center gap-3 rounded-2xl px-4 py-3 text-sm font-semibold transition",
+                  tab === value ? "bg-surface text-accent shadow-sm" : "text-muted hover:text-ink",
+                )}
+              >
+                <Icon size={18} />
+                {label}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => navigate("/contacts?tab=blocked")}
+              className="flex shrink-0 items-center gap-3 rounded-2xl px-4 py-3 text-sm font-semibold text-muted transition hover:text-ink"
+            >
+              <Ban size={18} />
+              Blocked people
+              <ChevronRight size={16} className="ml-auto hidden md:block" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                dispatch(logout());
+                navigate("/auth");
+              }}
+              className="flex shrink-0 items-center gap-3 rounded-2xl px-4 py-3 text-sm font-semibold text-danger transition hover:bg-danger/10"
+            >
+              <LogOut size={18} />
+              Log out
+            </button>
+          </nav>
 
-      <Divider sx={{ my: 3 }} />
-
-      <Box sx={{ textAlign: "left" }}>
-        <Typography variant="h6" gutterBottom sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-          <LightModeIcon /> Appearance
-        </Typography>
-        <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", py: 1 }}>
-          <Typography>Dark Mode</Typography>
-          <Switch checked={themeMode === "dark"} onChange={handleThemeToggle} />
-        </Box>
-      </Box>
-
-      <Divider sx={{ my: 3 }} />
-
-      <Box sx={{ textAlign: "left" }}>
-        <Typography variant="h6" gutterBottom sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-          <LanguageIcon /> Language
-        </Typography>
-        <FormControl fullWidth size="small">
-          <InputLabel>Select Language</InputLabel>
-          <Select
-            value={language}
-            label="Select Language"
-            onChange={(e) => handleLanguageChange(e.target.value)}
-          >
-            <MenuItem value="en">English</MenuItem>
-            <MenuItem value="es">Español</MenuItem>
-            <MenuItem value="fr">Français</MenuItem>
-            <MenuItem value="de">Deutsch</MenuItem>
-            <MenuItem value="hi">हिन्दी</MenuItem>
-            <MenuItem value="zh">中文</MenuItem>
-          </Select>
-        </FormControl>
-      </Box>
-
-      <Divider sx={{ my: 3 }} />
-
-      <Box sx={{ textAlign: "left" }}>
-        <Typography variant="h6" gutterBottom sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-          <NotificationsIcon /> Notifications
-        </Typography>
-        <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", py: 1 }}>
-          <Typography>Push Notifications</Typography>
-          <Switch checked={notifications} onChange={handleNotificationToggle} />
-        </Box>
-        <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", py: 1 }}>
-          <Typography>Message Preview</Typography>
-          <Switch defaultChecked />
-        </Box>
-        <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", py: 1 }}>
-          <Typography>Sound</Typography>
-          <Switch defaultChecked />
-        </Box>
-      </Box>
-
-      <Divider sx={{ my: 3 }} />
-
-      <Box sx={{ textAlign: "left" }}>
-        <Typography variant="h6" gutterBottom sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-          <SecurityIcon /> Privacy
-        </Typography>
-        <List dense>
-          <ListItem>
-            <ListItemText primary="Read receipts" secondary="Let others know when you've read their messages" />
-            <ListItemSecondaryAction>
-              <Switch defaultChecked />
-            </ListItemSecondaryAction>
-          </ListItem>
-          <ListItem>
-            <ListItemText primary="Online status" secondary="Show when you're online" />
-            <ListItemSecondaryAction>
-              <Switch defaultChecked />
-            </ListItemSecondaryAction>
-          </ListItem>
-          <ListItem>
-            <ListItemText primary="Last seen" secondary="Show last seen time" />
-            <ListItemSecondaryAction>
-              <Switch defaultChecked />
-            </ListItemSecondaryAction>
-          </ListItem>
-        </List>
-      </Box>
-
-      <Divider sx={{ my: 3 }} />
-
-      <Box sx={{ textAlign: "left" }}>
-        <Typography variant="h6" gutterBottom sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-          <HelpIcon /> Help & Support
-        </Typography>
-        <List dense>
-          <ListItem button>
-            <ListItemText primary="FAQ" />
-          </ListItem>
-          <ListItem button>
-            <ListItemText primary="Contact Support" />
-          </ListItem>
-          <ListItem button>
-            <ListItemText primary="Privacy Policy" />
-          </ListItem>
-          <ListItem button>
-            <ListItemText primary="Terms of Service" />
-          </ListItem>
-          <ListItem button>
-            <ListItemText primary="About App" />
-          </ListItem>
-        </List>
-      </Box>
-    </Box>
+          <div className="min-w-0 flex-1 rounded-3xl border border-line p-5 sm:p-7">
+            {tab === "profile" && <ProfileTab />}
+            {tab === "privacy" && <PrivacyTab />}
+            {tab === "appearance" && <AppearanceTab />}
+            {tab === "devices" && <DevicesPanel />}
+          </div>
+        </div>
+      </PageBody>
+    </PageCard>
   );
 };
 

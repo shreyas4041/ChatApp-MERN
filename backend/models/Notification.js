@@ -13,6 +13,8 @@ const notificationSchema = new mongoose.Schema(
       enum: [
         "friendRequest",
         "friendRequestAccepted",
+        "friendRequestDeclined",
+        "conversationDeleted",
         "newMessage",
         "callMissed",
         "groupInvite",
@@ -24,6 +26,13 @@ const notificationSchema = new mongoose.Schema(
         "userAddedToGroup",
         "messageReceived",
         "groupCreated",
+        "meetingInvite",
+        "meetingReminder",
+        "meetingCancelled",
+        "newDeviceLogin",
+        "accountWarning",
+        "mention",
+        "groupCallStarted",
       ],
     },
     content: {

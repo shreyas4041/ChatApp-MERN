@@ -12,17 +12,18 @@ const avatarStorage = multer.diskStorage({
     // Use user ID and timestamp for avatar filename uniqueness
     cb(
       null,
-      `avatar-${req.user._id}-${Date.now()}${path.extname(file.originalname)}`
+      `avatar-${req.user._id}-${Date.now()}${path.extname(file.originalname).toLowerCase()}`
     );
   },
 });
 
 const avatarFileFilter = (req, file, cb) => {
-  // Only allow image types for avatars
-  if (file.mimetype.startsWith("image/")) {
+  // Raster images only: SVG can carry scripts.
+  const allowed = ["image/jpeg", "image/png", "image/gif", "image/webp"];
+  if (allowed.includes(file.mimetype)) {
     cb(null, true);
   } else {
-    cb(new Error("Only image files are allowed for avatars!"), false);
+    cb(new Error("Only JPEG, PNG, GIF or WebP images are allowed for avatars!"), false);
   }
 };
 

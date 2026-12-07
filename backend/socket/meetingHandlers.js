@@ -1,0 +1,319 @@
+const crypto = require("crypto");
+const Meeting = require("../models/Meeting");
+const rooms = require("./meetingRooms");
+const { idOf } = require("../utils/conversationService");
+
+const EARLY_JOIN_MS = 15 * 60 * 1000; // guests may join 15 min before the start
+const ALLOWED_MEETING_REACTIONS = ["👍", "❤️", "😂", "👏", "🎉", "😮"];
+
+const publicProfile = (user) => ({
+  _id: idOf(user),
+  username: user.username,
+  avatar: user.avatar,
+  firstName: user.firstName,
+  lastName: user.lastName,
+});
+
+const CODE_PATTERN = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/;
+const cleanMedia = (media = {}) => ({
+  muted: Boolean(media.muted),
+  cameraOff: media.cameraOff !== false, // default: camera off until reported
+  sharingScreen: Boolean(media.sharingScreen),
+  handRaised: Boolean(media.handRaised),
+});
+
+const registerMeetingHandlers = (io, socket) => {
+  const userId = socket.userId;
+  let currentCode = null;
+  let waitingCode = null;
+
+  const notifyHostWaiting = async (code) => {
+    const meeting = await Meeting.findOne({ code }).select("host");
+    if (!meeting) return;
+    const hostEntry = rooms.getRoom(code)?.get(idOf(meeting.host));
+    const list = rooms.listWaiting(code);
+    if (hostEntry) {
+      io.to(hostEntry.socketId).emit("meeting:waiting-updated", { waiting: list });
+    } else {
+      io.to(idOf(meeting.host)).emit("meeting:waiting-updated", { waiting: list });
+    }
+  };
+
+  const leave = async () => {
+    if (waitingCode) {
+      const wc = waitingCode;
+      waitingCode = null;
+      rooms.removeWaiting(wc, userId);
+      notifyHostWaiting(wc).catch(() => {});
+    }
+
+    if (!currentCode) return;
+    const code = currentCode;
+    currentCode = null;
+
+    const room = rooms.getRoom(code);
+    if (!room || room.get(userId)?.socketId !== socket.id) {
+      socket.leave(rooms.roomName(code));
+      return;
+    }
+
+    const remaining = rooms.removeParticipant(code, userId);
+    socket.leave(rooms.roomName(code));
+    socket.to(rooms.roomName(code)).emit("meeting:participant-left", { userId });
+
+    if (remaining === 0) {
+      try {
+        const meeting = await Meeting.findOne({ code });
+        if (meeting && meeting.status === "live") {
+          meeting.status = meeting.scheduledFor ? "scheduled" : "ended";
+          if (meeting.status === "ended") {
+            meeting.endedAt = new Date();
+            rooms.closeRoom(code);
+          }
+          await meeting.save();
+        }
+      } catch (err) {
+        console.error("meeting cleanup failed:", err.message);
+      }
+    }
+  };
+
+  const requireHost = async (code) => {
+    if (!code) return null;
+    const meeting = await Meeting.findOne({ code });
+    if (!meeting || idOf(meeting.host) !== userId) return null;
+    return meeting;
+  };
+
+  socket.on("meeting:join", async (data = {}, ack) => {
+    const reply = typeof ack === "function" ? ack : () => {};
+    try {
+      const code = typeof data.code === "string" ? data.code.toLowerCase() : "";
+      if (!CODE_PATTERN.test(code)) return reply({ ok: false, error: "Invalid meeting code." });
+
+      const meeting = await Meeting.findOne({ code });
+      if (!meeting) return reply({ ok: false, error: "Meeting not found." });
+      if (meeting.status === "cancelled") return reply({ ok: false, error: "This meeting was cancelled." });
+      if (meeting.status === "ended") return reply({ ok: false, error: "This meeting has ended." });
+
+      const isHost = idOf(meeting.host) === userId;
+      if (
+        !isHost &&
+        meeting.scheduledFor &&
+        meeting.scheduledFor.getTime() - Date.now() > EARLY_JOIN_MS
+      ) {
+        return reply({
+          ok: false,
+          error: `This meeting starts at ${meeting.scheduledFor.toLocaleString("en-GB", { timeZone: "UTC" })} UTC.`,
+        });
+      }
+
+      if (currentCode && currentCode !== code) await leave();
+
+      const existing = rooms.getRoom(code);
+      const alreadyHere = existing?.get(userId);
+      if (!alreadyHere && rooms.roomSize(code) >= rooms.MAX_PARTICIPANTS) {
+        return reply({ ok: false, error: `This meeting is full (${rooms.MAX_PARTICIPANTS} people).` });
+      }
+
+      // Waiting room check for non-host participants.
+      if (meeting.waitingRoomEnabled && !isHost && !alreadyHere && !rooms.isAdmitted(code, userId)) {
+        waitingCode = code;
+        rooms.addWaiting(code, userId, {
+          socketId: socket.id,
+          user: publicProfile(socket.user),
+          media: cleanMedia(data.media),
+        });
+        await notifyHostWaiting(code);
+        return reply({
+          ok: true,
+          waiting: true,
+          you: publicProfile(socket.user),
+          meeting: {
+            code,
+            title: meeting.title,
+            host: meeting.host,
+            scheduledFor: meeting.scheduledFor,
+            waitingRoomEnabled: Boolean(meeting.waitingRoomEnabled),
+            callType: meeting.callType || "video",
+          },
+        });
+      }
+
+      if (alreadyHere && alreadyHere.socketId !== socket.id) {
+        io.to(alreadyHere.socketId).emit("meeting:replaced", { code });
+        io.sockets.sockets.get(alreadyHere.socketId)?.leave(rooms.roomName(code));
+        rooms.removeParticipant(code, userId);
+        socket.to(rooms.roomName(code)).emit("meeting:participant-left", { userId });
+      }
+
+      rooms.removeWaiting(code, userId);
+      waitingCode = null;
+
+      const entry = { socketId: socket.id, user: publicProfile(socket.user), media: cleanMedia(data.media) };
+      const others = rooms.listParticipants(code, userId);
+      rooms.addParticipant(code, userId, entry);
+      currentCode = code;
+      socket.join(rooms.roomName(code));
+
+      if (meeting.status === "scheduled") {
+        meeting.status = "live";
+        meeting.startedAt = meeting.startedAt || new Date();
+        await meeting.save();
+      }
+
+      socket.to(rooms.roomName(code)).emit("meeting:participant-joined", {
+        userId,
+        user: entry.user,
+        media: entry.media,
+      });
+
+      reply({
+        ok: true,
+        waiting: false,
+        you: entry.user,
+        isHost,
+        participants: others,
+        waitingList: isHost ? rooms.listWaiting(code) : [],
+        chatLog: rooms.getChatLog(code),
+        meeting: {
+          code,
+          title: meeting.title,
+          host: meeting.host,
+          scheduledFor: meeting.scheduledFor,
+          waitingRoomEnabled: Boolean(meeting.waitingRoomEnabled),
+          callType: meeting.callType || "video",
+          conversation: meeting.conversation || null,
+        },
+      });
+    } catch (err) {
+      console.error("meeting:join failed:", err.message);
+      reply({ ok: false, error: "Could not join the meeting." });
+    }
+  });
+
+  socket.on("meeting:signal", (data = {}) => {
+    if (!currentCode) return;
+    const room = rooms.getRoom(currentCode);
+    const target = room?.get(data.to);
+    if (!room || !target || !room.has(userId) || !data.signal) return;
+    io.to(target.socketId).emit("meeting:signal", { from: userId, signal: data.signal });
+  });
+
+  socket.on("meeting:media", (data = {}) => {
+    if (!currentCode) return;
+    const entry = rooms.getRoom(currentCode)?.get(userId);
+    if (!entry) return;
+    entry.media = cleanMedia(data);
+    socket.to(rooms.roomName(currentCode)).emit("meeting:media", { userId, ...entry.media });
+  });
+
+  socket.on("meeting:raise-hand", (data = {}) => {
+    if (!currentCode) return;
+    const entry = rooms.getRoom(currentCode)?.get(userId);
+    if (!entry) return;
+    entry.media.handRaised = Boolean(data.raised);
+    io.to(rooms.roomName(currentCode)).emit("meeting:media", { userId, ...entry.media });
+  });
+
+  socket.on("meeting:chat", (data = {}) => {
+    if (!currentCode) return;
+    const text = typeof data.text === "string" ? data.text.trim() : "";
+    if (!text || text.length > 1000) return;
+    const msg = {
+      id: crypto.randomUUID(),
+      user: publicProfile(socket.user),
+      text,
+      timestamp: new Date().toISOString(),
+    };
+    rooms.appendChat(currentCode, msg);
+    io.to(rooms.roomName(currentCode)).emit("meeting:chat", msg);
+  });
+
+  socket.on("meeting:reaction", (data = {}) => {
+    if (!currentCode) return;
+    const emoji = data.emoji;
+    if (!ALLOWED_MEETING_REACTIONS.includes(emoji)) return;
+    io.to(rooms.roomName(currentCode)).emit("meeting:reaction", {
+      id: crypto.randomUUID(),
+      userId,
+      user: publicProfile(socket.user),
+      emoji,
+      timestamp: Date.now(),
+    });
+  });
+
+  // ----- Host controls -----
+  socket.on("meeting:toggle-waiting-room", async (data = {}) => {
+    const meeting = await requireHost(currentCode);
+    if (!meeting) return;
+    meeting.waitingRoomEnabled = Boolean(data.enabled);
+    await meeting.save();
+    io.to(rooms.roomName(currentCode)).emit("meeting:settings-updated", {
+      waitingRoomEnabled: meeting.waitingRoomEnabled,
+    });
+  });
+
+  socket.on("meeting:admit", async (data = {}) => {
+    const meeting = await requireHost(currentCode);
+    if (!meeting || !data.userId) return;
+    const guest = rooms.getWaitingEntry(currentCode, data.userId);
+    rooms.markAdmitted(currentCode, data.userId);
+    rooms.removeWaiting(currentCode, data.userId);
+    if (guest) {
+      io.to(guest.socketId).emit("meeting:admitted", { code: currentCode });
+    }
+    await notifyHostWaiting(currentCode);
+  });
+
+  socket.on("meeting:reject", async (data = {}) => {
+    const meeting = await requireHost(currentCode);
+    if (!meeting || !data.userId) return;
+    const guest = rooms.getWaitingEntry(currentCode, data.userId);
+    rooms.removeWaiting(currentCode, data.userId);
+    if (guest) {
+      io.to(guest.socketId).emit("meeting:rejected", { code: currentCode });
+    }
+    await notifyHostWaiting(currentCode);
+  });
+
+  socket.on("meeting:mute-all", async () => {
+    const meeting = await requireHost(currentCode);
+    if (!meeting) return;
+    const room = rooms.getRoom(currentCode);
+    if (!room) return;
+    for (const [uid, entry] of room.entries()) {
+      if (uid === userId) continue;
+      entry.media.muted = true;
+      io.to(entry.socketId).emit("meeting:force-mute", { by: userId });
+      io.to(rooms.roomName(currentCode)).emit("meeting:media", { userId: uid, ...entry.media });
+    }
+  });
+
+  socket.on("meeting:mute-participant", async (data = {}) => {
+    const meeting = await requireHost(currentCode);
+    if (!meeting || !data.userId || data.userId === userId) return;
+    const entry = rooms.getRoom(currentCode)?.get(data.userId);
+    if (!entry) return;
+    entry.media.muted = true;
+    io.to(entry.socketId).emit("meeting:force-mute", { by: userId });
+    io.to(rooms.roomName(currentCode)).emit("meeting:media", { userId: data.userId, ...entry.media });
+  });
+
+  socket.on("meeting:kick", async (data = {}) => {
+    const meeting = await requireHost(currentCode);
+    if (!meeting || !data.userId || data.userId === userId) return;
+    const entry = rooms.getRoom(currentCode)?.get(data.userId);
+    if (!entry) return;
+    io.to(entry.socketId).emit("meeting:kicked", { code: currentCode });
+    io.sockets.sockets.get(entry.socketId)?.leave(rooms.roomName(currentCode));
+    rooms.removeParticipant(currentCode, data.userId);
+    io.to(rooms.roomName(currentCode)).emit("meeting:participant-left", { userId: data.userId });
+  });
+
+  socket.on("meeting:leave", () => leave());
+
+  return { onDisconnect: () => leave() };
+};
+
+module.exports = { registerMeetingHandlers };

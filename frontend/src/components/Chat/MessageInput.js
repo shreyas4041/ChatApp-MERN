@@ -1,372 +1,640 @@
-import React, { useState, useRef, useEffect, useCallback } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import EmojiPicker, { EmojiStyle, Theme } from "emoji-picker-react";
+import { useDispatch, useSelector } from "react-redux";
+import { toast } from "react-toastify";
 import {
-  IconButton,
-  Paper,
-  Box,
-  Popover,
-  Chip,
-  Tooltip,
-  TextField,
-  Typography,
-  CircularProgress,
-  Fade,
-} from "@mui/material";
-import SendIcon from "@mui/icons-material/Send";
-import AttachFileIcon from "@mui/icons-material/AttachFile";
-import MoodIcon from "@mui/icons-material/Mood";
-import CancelIcon from "@mui/icons-material/Cancel";
-import InsertDriveFileIcon from "@mui/icons-material/InsertDriveFile";
-import ImageIcon from "@mui/icons-material/Image";
-import VideoFileIcon from "@mui/icons-material/VideoFile";
-import AudioFileIcon from "@mui/icons-material/AudioFile";
-import EmojiPicker, { EmojiStyle } from "emoji-picker-react";
+  BarChart3,
+  Clock,
+  Contact,
+  File as FileIcon,
+  Film,
+  Image as ImageIcon,
+  MapPin,
+  Mic,
+  Music,
+  Paperclip,
+  Plus,
+  Reply,
+  SendHorizontal,
+  Smile,
+  Square,
+  Trash2,
+  X,
+} from "lucide-react";
+import api from "../../api";
+import { saveConversationDraft } from "../../redux/actions/chatActions";
+import { loadLocalDraft, saveLocalDraft } from "../../utils/drafts";
+import { Avatar, IconButton, Menu, MenuItem, Popover, Tabs, cn } from "../ui";
+import VoicePlayer from "./VoicePlayer";
 
-const MessageInput = ({ onSendMessage, onFileUpload, onTyping, disabled }) => {
+const fileIconFor = (file) => {
+  const type = file?.type || "";
+  if (type.includes("image")) return ImageIcon;
+  if (type.includes("video")) return Film;
+  if (type.includes("audio")) return Music;
+  return FileIcon;
+};
+
+const formatSize = (bytes) =>
+  bytes > 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${(bytes / 1024).toFixed(1)} KB`;
+
+const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+
+const WAVE_BARS = 20;
+
+const useVoiceRecorder = (onDone) => {
+  const [recording, setRecording] = useState(false);
+  const [seconds, setSeconds] = useState(0);
+  const [levels, setLevels] = useState(() => Array(WAVE_BARS).fill(0.18));
+  const [preview, setPreview] = useState(null); // { file, url }
+
+  const recorderRef = useRef(null);
+  const modeRef = useRef("send"); // "send" | "preview" | "discard"
+  const audioCtxRef = useRef(null);
+  const rafRef = useRef(null);
+  const previewUrlRef = useRef(null);
+
+  useEffect(() => {
+    if (!recording) return undefined;
+    const id = setInterval(() => setSeconds((s) => s + 1), 1000);
+    return () => clearInterval(id);
+  }, [recording]);
+
+  const stopMeter = () => {
+    if (rafRef.current) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    audioCtxRef.current?.close().catch(() => {});
+    audioCtxRef.current = null;
+  };
+
+  useEffect(
+    () => () => {
+      modeRef.current = "discard";
+      stopMeter();
+      if (recorderRef.current?.state === "recording") recorderRef.current.stop();
+      if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+    },
+    [],
+  );
+
+  const start = async () => {
+    if (recording) return;
+    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+      toast.error("Voice messages need a modern browser on HTTPS or localhost.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = ["audio/webm", "audio/ogg", "audio/mp4"].find((t) => MediaRecorder.isTypeSupported(t));
+      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      const chunks = [];
+      modeRef.current = "send";
+
+      // Live microphone waveform sampling
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (AudioCtx) {
+        try {
+          const ctx = new AudioCtx();
+          const src = ctx.createMediaStreamSource(stream);
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 64;
+          src.connect(analyser);
+          audioCtxRef.current = ctx;
+          const buf = new Uint8Array(analyser.frequencyBinCount);
+          let lastTick = 0;
+          const sample = (now) => {
+            if (!audioCtxRef.current) return;
+            if (now - lastTick > 70) {
+              lastTick = now;
+              analyser.getByteFrequencyData(buf);
+              let sum = 0;
+              for (let i = 0; i < buf.length; i += 1) sum += buf[i];
+              const level = Math.min(1, Math.max(0.15, (sum / buf.length) / 110));
+              setLevels((prev) => [...prev.slice(1), level]);
+            }
+            rafRef.current = requestAnimationFrame(sample);
+          };
+          rafRef.current = requestAnimationFrame(sample);
+        } catch {
+          /* ignore analyzer failures */
+        }
+      }
+
+      recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+      recorder.onstop = () => {
+        stopMeter();
+        stream.getTracks().forEach((t) => t.stop());
+        const action = modeRef.current;
+        if (action === "discard" || chunks.length === 0) return;
+        const type = (recorder.mimeType || "audio/webm").split(";")[0];
+        const extension = type.split("/")[1] || "webm";
+        const file = new File(chunks, `voice-message-${Date.now()}.${extension}`, { type });
+        if (action === "preview") {
+          if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+          const url = URL.createObjectURL(file);
+          previewUrlRef.current = url;
+          setPreview({ file, url });
+        } else {
+          onDone(file);
+        }
+      };
+
+      recorder.start();
+      recorderRef.current = recorder;
+      setSeconds(0);
+      setLevels(Array(WAVE_BARS).fill(0.18));
+      setRecording(true);
+    } catch (e) {
+      toast.error("Microphone permission is needed to record.");
+    }
+  };
+
+  const finish = (mode) => {
+    modeRef.current = mode;
+    if (recorderRef.current?.state === "recording") recorderRef.current.stop();
+    else stopMeter();
+    setRecording(false);
+  };
+
+  const clearPreview = () => {
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = null;
+    }
+    setPreview(null);
+  };
+
+  const sendPreview = () => {
+    if (!preview?.file) return;
+    const f = preview.file;
+    clearPreview();
+    onDone(f);
+  };
+
+  return {
+    recording,
+    seconds,
+    levels,
+    preview,
+    start,
+    send: () => finish("send"),
+    stopForPreview: () => finish("preview"),
+    cancel: () => {
+      finish("discard");
+      clearPreview();
+    },
+    sendPreview,
+  };
+};
+
+const MessageInput = ({
+  conversation,
+  replyTo,
+  onCancelReply,
+  onRestoreReply,
+  onSendMessage,
+  onFileUpload,
+  onTyping,
+  onOpenPoll,
+  onOpenSchedule,
+  onOpenShare,
+  disabled,
+  disabledReason,
+}) => {
+  const dispatch = useDispatch();
+  const themeMode = useSelector((state) => state.theme.mode);
+  const currentUser = useSelector((state) => state.auth.user);
   const [message, setMessage] = useState("");
   const [stagedFile, setStagedFile] = useState(null);
-  const [isUploading, setIsUploading] = useState(false);
-  const fileInputRef = useRef(null);
-  const [emojiPickerAnchor, setEmojiPickerAnchor] = useState(null);
-  const typingTimeoutRef = useRef(null);
-  const textFieldRef = useRef(null);
+  const [emojiAnchor, setEmojiAnchor] = useState(null);
+  const [plusAnchor, setPlusAnchor] = useState(null);
+  const [pickerTab, setPickerTab] = useState("emoji");
+  const [gifQuery, setGifQuery] = useState("");
+  const [gifData, setGifData] = useState({ gifs: [], stickers: [] });
+  const [mentionQuery, setMentionQuery] = useState(null);
 
-  const handleMessageChange = (e) => {
-    setMessage(e.target.value);
+  const fileInputRef = useRef(null);
+  const typingTimeoutRef = useRef(null);
+  const draftSyncTimerRef = useRef(null);
+  const textareaRef = useRef(null);
+  const holdStartedRef = useRef(0);
+  const voice = useVoiceRecorder(onFileUpload);
+  const convId = conversation?._id;
+
+  // Release after holding >450ms sends immediately; a quick tap locks hands-free recording.
+  useEffect(() => {
+    if (!voice.recording) return undefined;
+    const onPointerUp = () => {
+      if (holdStartedRef.current && Date.now() - holdStartedRef.current >= 450) {
+        holdStartedRef.current = 0;
+        voice.send();
+      } else {
+        holdStartedRef.current = 0;
+      }
+    };
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerUp);
+    return () => {
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerUp);
+    };
+  }, [voice]);
+
+  // Load saved draft when switching conversations.
+  useEffect(() => {
+    if (!convId) return;
+    const local = loadLocalDraft(currentUser?._id, convId);
+    const initialText = local.text || conversation?.draft || "";
+    setMessage(initialText);
+    if (local.replyTo || conversation?.draftReplyTo) {
+      onRestoreReply?.(local.replyTo || conversation.draftReplyTo);
+    }
+    setMentionQuery(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [convId]);
+
+  // Persist draft locally immediately & sync to backend (debounced).
+  useEffect(() => {
+    if (!convId) return;
+    saveLocalDraft(currentUser?._id, convId, message, replyTo);
+    clearTimeout(draftSyncTimerRef.current);
+    draftSyncTimerRef.current = setTimeout(() => {
+      dispatch(saveConversationDraft(convId, message, replyTo));
+    }, 800);
+    return () => clearTimeout(draftSyncTimerRef.current);
+  }, [message, replyTo, convId, currentUser?._id, dispatch]);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 132)}px`;
+  }, [message]);
+
+  useEffect(() => () => clearTimeout(typingTimeoutRef.current), []);
+
+  // Fetch GIFs & stickers when picker opens or query changes.
+  useEffect(() => {
+    if (!emojiAnchor || pickerTab === "emoji") return;
+    const timer = setTimeout(() => {
+      api
+        .get(`/messages/gifs?q=${encodeURIComponent(gifQuery)}`)
+        .then(({ data }) => setGifData(data || { gifs: [], stickers: [] }))
+        .catch(() => {});
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [emojiAnchor, pickerTab, gifQuery]);
+
+  const mentionCandidates = useMemo(() => {
+    if (mentionQuery === null || !conversation?.isGroupChat) return [];
+    const q = mentionQuery.toLowerCase();
+    return (conversation.members || [])
+      .filter((m) => m._id !== currentUser?._id && m.username?.toLowerCase().includes(q))
+      .slice(0, 6);
+  }, [mentionQuery, conversation, currentUser?._id]);
+
+  const detectMention = (text, cursorPos) => {
+    if (!conversation?.isGroupChat) {
+      setMentionQuery(null);
+      return;
+    }
+    const before = text.slice(0, cursorPos ?? text.length);
+    const match = before.match(/(?:^|\s)@([a-zA-Z0-9_.-]*)$/);
+    setMentionQuery(match ? match[1] : null);
+  };
+
+  const insertMention = (username) => {
+    const el = textareaRef.current;
+    const pos = el?.selectionStart ?? message.length;
+    const before = message.slice(0, pos);
+    const after = message.slice(pos);
+    const updatedBefore = before.replace(/@[a-zA-Z0-9_.-]*$/, `@${username} `);
+    setMessage(updatedBefore + after);
+    setMentionQuery(null);
+    requestAnimationFrame(() => {
+      el?.focus();
+      el?.setSelectionRange(updatedBefore.length, updatedBefore.length);
+    });
+  };
+
+  const handleChange = (e) => {
+    const val = e.target.value;
+    setMessage(val);
+    detectMention(val, e.target.selectionStart);
     if (onTyping) {
       onTyping(true);
       clearTimeout(typingTimeoutRef.current);
-      typingTimeoutRef.current = setTimeout(() => {
-        onTyping(false);
-      }, 1500);
+      typingTimeoutRef.current = setTimeout(() => onTyping(false), 1500);
     }
   };
-
-  useEffect(() => {
-    return () => {
-      clearTimeout(typingTimeoutRef.current);
-    };
-  }, []);
 
   const handleSubmit = (e) => {
-    if (e) e.preventDefault();
+    e?.preventDefault();
+    const text = message.trim();
+    if ((!text && !stagedFile) || disabled) return;
 
-    const textMessage = message.trim();
+    if (text) onSendMessage(text, "text");
+    if (stagedFile) onFileUpload(stagedFile);
 
-    if ((textMessage || stagedFile) && !disabled) {
-      if (textMessage) {
-        onSendMessage(textMessage, "text");
-      }
-      if (stagedFile) {
-        setIsUploading(true);
-        onFileUpload(stagedFile);
-        setIsUploading(false);
-      }
-
-      setMessage("");
-      setStagedFile(null);
-      if (fileInputRef.current) fileInputRef.current.value = null;
-      if (onTyping) {
-        onTyping(false);
-        clearTimeout(typingTimeoutRef.current);
-      }
-      textFieldRef.current?.focus();
-    }
-  };
-
-  const handleFileSelect = (e) => {
-    const file = e.target.files[0];
-    if (file) setStagedFile(file);
-  };
-
-  const removeStagedFile = () => {
+    setMessage("");
     setStagedFile(null);
+    setMentionQuery(null);
+    saveLocalDraft(currentUser?._id, convId, "", null);
+    dispatch(saveConversationDraft(convId, "", null));
     if (fileInputRef.current) fileInputRef.current.value = null;
-  };
-
-  const handleEmojiClick = (emojiData) => {
-    if (textFieldRef.current) {
-      const input = textFieldRef.current.querySelector("input, textarea");
-      if (input) {
-        const currentCursorPosition = input.selectionStart || 0;
-        const textBeforeCursor = message.substring(0, currentCursorPosition);
-        const textAfterCursor = message.substring(currentCursorPosition);
-
-        setMessage(textBeforeCursor + emojiData.emoji + textAfterCursor);
-        setTimeout(() => {
-          const newCursorPosition =
-            currentCursorPosition + emojiData.emoji.length;
-          input.setSelectionRange(newCursorPosition, newCursorPosition);
-          input.focus();
-        }, 0);
-      }
+    if (onTyping) {
+      onTyping(false);
+      clearTimeout(typingTimeoutRef.current);
     }
-    setEmojiPickerAnchor(null);
+    textareaRef.current?.focus();
   };
 
-  const handleKeyPress = (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+  const handleKeyDown = (e) => {
+    if (mentionCandidates.length > 0 && e.key === "Tab") {
+      e.preventDefault();
+      insertMention(mentionCandidates[0].username);
+      return;
+    }
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       handleSubmit();
     }
   };
 
-  const getFileIcon = (file) => {
-    const mimeType = file?.type || "";
-    if (mimeType.includes("image")) return <ImageIcon />;
-    if (mimeType.includes("video")) return <VideoFileIcon />;
-    if (mimeType.includes("audio")) return <AudioFileIcon />;
-    return <InsertDriveFileIcon />;
+  const insertEmoji = ({ emoji }) => {
+    const el = textareaRef.current;
+    const start = el?.selectionStart ?? message.length;
+    const end = el?.selectionEnd ?? message.length;
+    setMessage(message.slice(0, start) + emoji + message.slice(end));
+    setEmojiAnchor(null);
+    requestAnimationFrame(() => {
+      el?.focus();
+      el?.setSelectionRange(start + emoji.length, start + emoji.length);
+    });
   };
 
+  const hasContent = Boolean(message.trim() || stagedFile);
+  const StagedIcon = stagedFile ? fileIconFor(stagedFile) : null;
+
   return (
-    <Box
-      sx={{
-        borderTop: (theme) => `1px solid ${theme.palette.divider}`,
-        bgcolor: (theme) => theme.palette.background.paper,
-        px: 3,
-        py: 2,
-        boxShadow: "0 -4px 20px rgba(0, 0, 0, 0.06)",
-      }}
-    >
-      <Paper
-        component="form"
-        onSubmit={handleSubmit}
-        sx={{
-          p: 0,
-          display: "flex",
-          alignItems: "flex-end",
-          width: "100%",
-          boxShadow: "none",
-          bgcolor: "transparent",
-        }}
-        elevation={0}
-        square
-      >
-        {/* Icons */}
-        <Tooltip
-          title={
-            disabled
-              ? "Cannot attach files while user is blocked"
-              : "Attach file"
-          }
-        >
-          <span>
-            <IconButton
-              onClick={() => fileInputRef.current?.click()}
-              disabled={disabled || isUploading}
-              sx={{
-                color: (theme) => theme.palette.primary.main,
-                "&:hover": {
-                  bgcolor: (theme) => theme.palette.action.hover,
-                },
-                mb: "6px",
-                transition: "all 0.2s ease",
-              }}
-              aria-label="Attach file"
-              size="medium"
+    <div className="relative shrink-0 px-2 pb-[max(8px,env(safe-area-inset-bottom))] pt-1 sm:px-4 sm:pb-4">
+      {mentionCandidates.length > 0 && (
+        <div className="mb-2 max-w-xs rounded-2xl border border-line bg-surface p-1.5 shadow-soft">
+          {mentionCandidates.map((m) => (
+            <button
+              key={m._id}
+              type="button"
+              onClick={() => insertMention(m.username)}
+              className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-sm hover:bg-elevated"
             >
-              {isUploading ? (
-                <CircularProgress size={20} color="inherit" />
-              ) : (
-                <AttachFileIcon />
-              )}
-            </IconButton>
-          </span>
-        </Tooltip>
-        <input
-          type="file"
-          ref={fileInputRef}
-          style={{ display: "none" }}
-          onChange={handleFileSelect}
-          disabled={disabled || isUploading}
-        />
+              <Avatar src={m.avatar} name={m.username} size={26} />
+              <span className="font-semibold text-ink">@{m.username}</span>
+              <span className="truncate text-xs text-muted">
+                {m.firstName} {m.lastName}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
 
-        <Tooltip
-          title={
-            disabled
-              ? "Cannot insert emoji while user is blocked"
-              : "Insert emoji"
-          }
-        >
-          <span>
-            <IconButton
-              onClick={(e) => setEmojiPickerAnchor(e.currentTarget)}
-              disabled={disabled}
-              sx={{
-                color: (theme) => theme.palette.primary.main,
-                "&:hover": {
-                  bgcolor: (theme) => theme.palette.action.hover,
-                },
-                mb: "6px",
-                transition: "all 0.2s ease",
-              }}
-              aria-label="Insert emoji"
-              size="medium"
-            >
-              <MoodIcon />
-            </IconButton>
-          </span>
-        </Tooltip>
-        <Popover
-          open={Boolean(emojiPickerAnchor)}
-          anchorEl={emojiPickerAnchor}
-          onClose={() => {
-            setEmojiPickerAnchor(null);
-            textFieldRef.current?.focus();
-          }}
-          anchorOrigin={{ vertical: "top", horizontal: "center" }}
-          transformOrigin={{ vertical: "bottom", horizontal: "center" }}
-          PaperProps={{
-            sx: {
-              borderRadius: 12,
-              boxShadow: "0 10px 40px rgba(0, 0, 0, 0.2)",
-              bgcolor: (theme) => theme.palette.background.paper,
-              border: (theme) => `1px solid ${theme.palette.divider}`,
-            },
-          }}
-        >
-          <EmojiPicker
-            onEmojiClick={handleEmojiClick}
-            autoFocusSearch={false}
-            emojiStyle={EmojiStyle.NATIVE}
-            height={320}
-            searchDisabled
-            previewConfig={{ showPreview: false }}
-            skinTonesDisabled
-          />
-        </Popover>
+      {replyTo && (
+        <div className="mb-2 flex items-center gap-3 rounded-2xl border-l-4 border-accent bg-elevated px-3 py-2">
+          <Reply size={16} className="shrink-0 text-accent" />
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-semibold text-accent">
+              Replying to @{replyTo.sender?.username || "user"}
+            </p>
+            <p className="truncate text-xs text-muted">
+              {replyTo.content || replyTo.fileName || `[${replyTo.type}]`}
+            </p>
+          </div>
+          <IconButton size="sm" label="Cancel reply" onClick={onCancelReply}>
+            <X size={15} />
+          </IconButton>
+        </div>
+      )}
 
-        {/* Text Field */}
-        <Box sx={{ flexGrow: 1, mx: 1.5, position: "relative" }}>
-          <TextField
-            ref={textFieldRef}
-            fullWidth
-            variant="outlined"
-            placeholder="Type a message..."
-            value={message}
-            onChange={handleMessageChange}
-            onKeyPress={handleKeyPress}
-            multiline
-            maxRows={4}
-            disabled={disabled}
-            sx={{
-              "& .MuiOutlinedInput-root": {
-                borderRadius: 14,
-                padding: "8px 14px",
-                alignItems: "flex-start",
-                "& fieldset": {
-                  border: (theme) => `1px solid ${theme.palette.chat.inputBorder}`,
-                },
-                backgroundColor: (theme) => theme.palette.chat.inputBg,
-                "&:hover fieldset": {
-                  border: (theme) => `1px solid ${theme.palette.primary.main}`,
-                },
-                "&.Mui-focused fieldset": {
-                  border: (theme) => `2px solid ${theme.palette.primary.main}`,
-                },
-                "&.Mui-disabled": {
-                  bgcolor: (theme) => theme.palette.action.disabledBackground,
-                  "& fieldset": {
-                    border: (theme) => `1px solid ${theme.palette.divider}`,
-                  },
-                },
-              },
-              "& .MuiInputBase-input": {
-                fontSize: "0.9375rem",
-                color: (theme) => theme.palette.text.primary,
-              },
-            }}
-            aria-label="Type a message"
-          />
-        </Box>
-
-        {/* Send Button */}
-        <Tooltip
-          title={
-            disabled
-              ? "Cannot send message while user is blocked"
-              : !message.trim() && !stagedFile
-              ? "Type a message or attach a file to send"
-              : "Send message"
-          }
-        >
-          <span>
-            <IconButton
-              onClick={handleSubmit}
-              disabled={disabled || (!message.trim() && !stagedFile)}
-              sx={{
-                bgcolor: (theme) => theme.palette.primary.main,
-                color: (theme) => theme.palette.primary.contrastText,
-                width: 44,
-                height: 44,
-                "&:hover": {
-                  bgcolor: (theme) => theme.palette.primary.dark,
-                  boxShadow: "0 4px 16px rgba(99, 102, 241, 0.4)",
-                },
-                "&:disabled": {
-                  bgcolor: (theme) => theme.palette.action.disabledBackground,
-                  color: (theme) => theme.palette.text.disabled,
-                },
-                mb: "6px",
-                transition: "all 0.2s ease",
-                borderRadius: 14,
-                boxShadow: "0 2px 12px rgba(99, 102, 241, 0.3)",
-              }}
-              aria-label="Send message"
-              size="medium"
-            >
-              <SendIcon />
-            </IconButton>
-          </span>
-        </Tooltip>
-      </Paper>
-
-      {/* Staged File Display */}
       {stagedFile && (
-        <Fade in={!!stagedFile}>
-          <Box
-            sx={{
-              p: "8px 16px",
-              display: "flex",
-              alignItems: "center",
-              backgroundColor: (theme) => theme.palette.action.hover,
-              borderTop: (theme) => `1px solid ${theme.palette.divider}`,
-              borderRadius: 8,
-              mt: 1,
-              boxShadow: "0 2px 8px rgba(0, 0, 0, 0.05)",
+        <div className="mb-2 flex animate-fade-in items-center gap-3 rounded-2xl bg-elevated px-3 py-2">
+          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-surface text-accent">
+            <StagedIcon size={18} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-medium text-ink">{stagedFile.name}</p>
+            <p className="text-xs text-muted">{formatSize(stagedFile.size)}</p>
+          </div>
+          <IconButton
+            size="sm"
+            label="Remove attachment"
+            onClick={() => {
+              setStagedFile(null);
+              if (fileInputRef.current) fileInputRef.current.value = null;
             }}
           >
-            <Chip
-              icon={getFileIcon(stagedFile)}
-              label={stagedFile.name}
-              onDelete={removeStagedFile}
-              deleteIcon={<CancelIcon />}
-              size="medium"
-              variant="outlined"
-              sx={{
-                bgcolor: (theme) => theme.palette.background.paper,
-                border: (theme) => `1px solid ${theme.palette.divider}`,
-                "&:hover": {
-                  bgcolor: (theme) => theme.palette.action.selected,
-                },
-                transition: "all 0.2s ease",
-              }}
-              aria-label={`Staged file ${stagedFile.name}`}
-            />
-            <Typography
-              variant="caption"
-              sx={{
-                ml: 1,
-                color: (theme) => theme.palette.text.secondary,
-                fontSize: "0.75rem",
+            <X size={16} />
+          </IconButton>
+        </div>
+      )}
+
+      {voice.recording ? (
+        <div className="flex min-h-[52px] items-center gap-2.5 rounded-2xl bg-elevated px-3">
+          <IconButton size="sm" tone="danger" label="Discard recording" onClick={voice.cancel}>
+            <Trash2 size={18} />
+          </IconButton>
+          <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-danger" />
+          <span className="shrink-0 font-mono text-xs font-semibold tabular-nums text-ink">
+            {clock(voice.seconds)}
+          </span>
+          <div className="flex h-7 flex-1 items-center gap-[3px] overflow-hidden px-1" aria-hidden="true">
+            {voice.levels.map((lvl, idx) => (
+              <span
+                key={idx}
+                className="w-[3px] flex-1 rounded-full bg-danger/80 transition-[height] duration-75"
+                style={{ height: `${Math.round(lvl * 24)}px` }}
+              />
+            ))}
+          </div>
+          <IconButton size="sm" label="Stop and preview" onClick={voice.stopForPreview}>
+            <Square size={15} />
+          </IconButton>
+          <IconButton tone="solid" label="Send voice message" onClick={voice.send}>
+            <SendHorizontal size={18} />
+          </IconButton>
+        </div>
+      ) : voice.preview ? (
+        <div className="flex min-h-[52px] items-center gap-2.5 rounded-2xl bg-elevated px-3 py-1.5">
+          <IconButton size="sm" tone="danger" label="Discard voice message" onClick={voice.cancel}>
+            <Trash2 size={18} />
+          </IconButton>
+          <div className="min-w-0 flex-1 overflow-x-auto">
+            <VoicePlayer src={voice.preview.url} seed="voice-preview" own={false} />
+          </div>
+          <IconButton tone="solid" label="Send voice message" onClick={voice.sendPreview}>
+            <SendHorizontal size={18} />
+          </IconButton>
+        </div>
+      ) : (
+        <form
+          onSubmit={handleSubmit}
+          className={cn("flex min-h-[52px] items-end gap-1 rounded-2xl bg-elevated px-2 py-1.5", disabled && "opacity-60")}
+        >
+          <IconButton
+            label="More actions"
+            disabled={disabled}
+            onClick={(e) => setPlusAnchor(e.currentTarget)}
+          >
+            <Plus size={20} strokeWidth={1.8} />
+          </IconButton>
+          <IconButton
+            label={disabled ? disabledReason || "Attachments disabled" : "Attach file"}
+            disabled={disabled}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <Paperclip size={20} strokeWidth={1.8} />
+          </IconButton>
+          <input
+            ref={fileInputRef}
+            type="file"
+            hidden
+            disabled={disabled}
+            onChange={(e) => e.target.files[0] && setStagedFile(e.target.files[0])}
+          />
+
+          <textarea
+            ref={textareaRef}
+            rows={1}
+            value={message}
+            onChange={handleChange}
+            onKeyDown={handleKeyDown}
+            disabled={disabled}
+            placeholder={
+              disabled
+                ? disabledReason || "You can't message this user"
+                : conversation?.isGroupChat
+                  ? "Message (type @ to mention)"
+                  : "Your message"
+            }
+            aria-label="Message"
+            className="max-h-[132px] min-h-[40px] min-w-0 flex-1 resize-none bg-transparent py-2.5 text-sm leading-5 text-ink outline-none placeholder:text-faint focus-visible:ring-0"
+          />
+
+          <IconButton label="Emoji, GIFs & stickers" disabled={disabled} onClick={(e) => setEmojiAnchor(e.currentTarget)}>
+            <Smile size={20} strokeWidth={1.8} />
+          </IconButton>
+          {!hasContent && (
+            <IconButton
+              label="Hold or tap to record voice message"
+              title="Hold to record, release to send (or tap for hands-free)"
+              disabled={disabled}
+              onPointerDown={() => {
+                if (disabled || voice.recording) return;
+                holdStartedRef.current = Date.now();
+                voice.start();
               }}
             >
-              ({(stagedFile.size / 1024).toFixed(1)} KB)
-            </Typography>
-          </Box>
-        </Fade>
+              <Mic size={20} strokeWidth={1.8} />
+            </IconButton>
+          )}
+          <IconButton
+            label="Send message"
+            tone={hasContent ? "solid" : "ghost"}
+            disabled={disabled || !hasContent}
+            onClick={handleSubmit}
+          >
+            <SendHorizontal size={19} strokeWidth={1.8} />
+          </IconButton>
+        </form>
       )}
-    </Box>
+
+      <Menu open={Boolean(plusAnchor)} anchorEl={plusAnchor} onClose={() => setPlusAnchor(null)} placement="top-start">
+        <MenuItem icon={<BarChart3 size={17} />} onClick={() => onOpenPoll?.()}>
+          Create poll
+        </MenuItem>
+        <MenuItem icon={<Clock size={17} />} onClick={() => onOpenSchedule?.(message)}>
+          Schedule message
+        </MenuItem>
+        <MenuItem icon={<MapPin size={17} />} onClick={() => onOpenShare?.("location")}>
+          Share location
+        </MenuItem>
+        <MenuItem icon={<Contact size={17} />} onClick={() => onOpenShare?.("contact")}>
+          Share contact
+        </MenuItem>
+      </Menu>
+
+      <Popover open={Boolean(emojiAnchor)} anchorEl={emojiAnchor} onClose={() => setEmojiAnchor(null)} placement="top-end">
+        <div className="w-[330px] max-w-[90vw] p-2">
+          <Tabs
+            fullWidth
+            className="mb-2"
+            value={pickerTab}
+            onChange={setPickerTab}
+            tabs={[
+              { value: "emoji", label: "Emoji" },
+              { value: "gif", label: "GIFs" },
+              { value: "sticker", label: "Stickers" },
+            ]}
+          />
+          {pickerTab === "emoji" ? (
+            <EmojiPicker
+              onEmojiClick={insertEmoji}
+              theme={themeMode === "dark" ? Theme.DARK : Theme.LIGHT}
+              emojiStyle={EmojiStyle.NATIVE}
+              searchDisabled
+              skinTonesDisabled
+              previewConfig={{ showPreview: false }}
+              height={320}
+              width="100%"
+            />
+          ) : (
+            <div className="flex flex-col gap-2">
+              <input
+                value={gifQuery}
+                onChange={(e) => setGifQuery(e.target.value)}
+                placeholder={pickerTab === "gif" ? "Search GIFs..." : "Search stickers..."}
+                className="h-9 rounded-xl bg-elevated px-3 text-sm text-ink outline-none placeholder:text-faint"
+              />
+              {pickerTab === "gif" ? (
+                <div className="grid max-h-64 grid-cols-2 gap-2 overflow-y-auto">
+                  {gifData.gifs.map((g) => (
+                    <button
+                      key={g.id}
+                      type="button"
+                      onClick={() => {
+                        onSendMessage(g.title, "gif", { fileUrl: g.url, fileName: g.title });
+                        setEmojiAnchor(null);
+                      }}
+                      className="overflow-hidden rounded-xl bg-elevated text-left transition hover:ring-2 hover:ring-accent"
+                    >
+                      <img src={g.url} alt={g.title} className="h-24 w-full object-cover" loading="lazy" />
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="grid max-h-64 grid-cols-2 gap-2 overflow-y-auto">
+                  {gifData.stickers.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => {
+                        onSendMessage(JSON.stringify(s), "sticker");
+                        setEmojiAnchor(null);
+                      }}
+                      className="flex flex-col items-center justify-center rounded-2xl p-3 text-white transition hover:scale-[1.03]"
+                      style={{ backgroundColor: s.bg }}
+                    >
+                      <span className="text-3xl">{s.emoji}</span>
+                      <span className="mt-1 text-xs font-extrabold tracking-wider">{s.text}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </Popover>
+    </div>
   );
 };
 

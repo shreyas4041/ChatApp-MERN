@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+backend/node_modules/
+frontend/node_modules/
+
+# Environment & secrets
+.env
+.env.*
+backend/.env
+frontend/.env
+backend/.vapid.json
+
+# Build outputs
+frontend/build/
+dist/
+
+# Uploaded runtime media (keep default avatar)
+backend/uploads/*
+!backend/uploads/default.jpg
+!backend/uploads/.gitkeep
+
+# OS & logs
+.DS_Store
+*.log
+npm-debug.log*

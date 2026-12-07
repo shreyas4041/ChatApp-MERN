@@ -1,192 +1,493 @@
 const Conversation = require("../models/Conversation");
 const Message = require("../models/Message");
-const { getIo } = require("../socketSetup");
+const ScheduledMessage = require("../models/ScheduledMessage");
+const { emitToUsers } = require("../socketSetup");
+const { scheduleFileCleanup } = require("../services/fileCleanupService");
+const {
+  populateMessageQuery,
+  createAndBroadcastMessage,
+} = require("../services/messageService");
+const { fetchLinkPreview } = require("../services/linkPreviewService");
+const { SENDER_FIELDS, idOf, isGroupAdmin } = require("../utils/conversationService");
+const { escapeRegex, isValidObjectId, isNonEmptyString } = require("../utils/validation");
 
-exports.getMessages = async (req, res) => {
-  try {
-    const { userId } = req.params;
-    const selfId = req.user._id;
+const ALLOWED_REACTIONS = ["❤️", "😂", "😮", "😢", "👍", "👎"];
 
-    const messages = await Message.find({
-      $or: [
-        { sender: selfId, receiver: userId },
-        { sender: userId, receiver: selfId },
-      ],
-    })
-      .sort({ timestamp: 1 })
-      .populate("sender", "username avatar firstName lastName")
-      .populate("receiver", "username avatar firstName lastName");
+const CURATED_GIFS = [
+  { id: "gif-wave", title: "Wave Hello", url: "https://media.giphy.com/media/v1.Y2lkPTc5MGI3NjExN3h4cDZ3cXJ0ZTRxYXoxY3Q3a3Z2M3p3M3h4cDZ3cXJ0ZTRxYXoxJmVwPXYxX2dpZnNfc2VhcmNoJmN0PWc/3o7abB06u9bNzA8lu8/giphy.gif", previewText: "👋 Hello!" },
+  { id: "gif-clap", title: "Clap Applause", url: "https://media.giphy.com/media/26gsjCZpPolPr3sBy/giphy.gif", previewText: "👏 Bravo!" },
+  { id: "gif-thumbs", title: "Thumbs Up", url: "https://media.giphy.com/media/111ebonMs90YLu/giphy.gif", previewText: "👍 Nice!" },
+  { id: "gif-party", title: "Party Celebrate", url: "https://media.giphy.com/media/26tOZ42Mg6pbTUPHW/giphy.gif", previewText: "🎉 Party!" },
+  { id: "gif-laugh", title: "Laugh Haha", url: "https://media.giphy.com/media/10JhviFuU2gWD6/giphy.gif", previewText: "😂 Haha!" },
+  { id: "gif-heart", title: "Love Heart", url: "https://media.giphy.com/media/l4pTdcifPZLpDjL1e/giphy.gif", previewText: "❤️ Love!" },
+  { id: "gif-fire", title: "Fire Awesome", url: "https://media.giphy.com/media/3o7abKhOpu0NwenH3O/giphy.gif", previewText: "🔥 Fire!" },
+  { id: "gif-coffee", title: "Coffee Morning", url: "https://media.giphy.com/media/oZEBLugoTthxS/giphy.gif", previewText: "☕ Coffee" },
+];
 
-    res.json(messages);
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ message: "Server Error fetching messages" });
+const CURATED_STICKERS = [
+  { id: "stk-hi", label: "Hi!", emoji: "👋", bg: "#6366f1", text: "HEY!" },
+  { id: "stk-ok", label: "OK", emoji: "👌", bg: "#10b981", text: "GOT IT" },
+  { id: "stk-love", label: "Love", emoji: "💖", bg: "#f43f5e", text: "LOVE IT" },
+  { id: "stk-gg", label: "GG", emoji: "🏆", bg: "#f59e0b", text: "NICE ONE" },
+  { id: "stk-lol", label: "LOL", emoji: "🤣", bg: "#0ea5e9", text: "HAHAHA" },
+  { id: "stk-thanks", label: "Thanks", emoji: "🙏", bg: "#8b5cf6", text: "THANKS!" },
+  { id: "stk-rocket", label: "Ship it", emoji: "🚀", bg: "#ec4899", text: "LET'S GO" },
+  { id: "stk-brb", label: "BRB", emoji: "⏳", bg: "#64748b", text: "BE RIGHT BACK" },
+];
+
+const populateMessage = (query) => populateMessageQuery(query);
+
+const getAccessibleMessage = async (req, res) => {
+  const { messageId } = req.params;
+  if (!isValidObjectId(messageId)) {
+    res.status(400).json({ message: "Invalid message ID" });
+    return null;
   }
+
+  const message = await Message.findById(messageId);
+  if (!message) {
+    res.status(404).json({ message: "Message not found" });
+    return null;
+  }
+
+  const conversation = await Conversation.findById(message.conversation).select(
+    "members isGroupChat admin admins",
+  );
+  if (
+    !conversation ||
+    !conversation.members.some((m) => idOf(m) === idOf(req.user._id))
+  ) {
+    res.status(403).json({ message: "Not a member of this conversation" });
+    return null;
+  }
+  return { message, conversation };
+};
+
+const broadcastUpdate = (conversation, updatedMessage) => {
+  emitToUsers(conversation.members, "messageUpdated", updatedMessage);
 };
 
 exports.deleteMessage = async (req, res) => {
-  const { messageId } = req.params;
-  const userId = req.user._id;
+  const access = await getAccessibleMessage(req, res);
+  if (!access) return;
+  const { message, conversation } = access;
 
-  try {
-    const message = await Message.findById(messageId).populate({
-      path: "conversation",
-      populate: { path: "members", select: "_id" },
-    });
-
-    if (!message) {
-      return res.status(404).json({ message: "Message not found" });
-    }
-
-    if (message.sender.toString() !== userId.toString()) {
-      return res
-        .status(403)
-        .json({ message: "Not authorized to delete this message" });
-    }
-
-    const conversation = message.conversation;
-    if (
-      !conversation.members.some(
-        (member) => member._id.toString() === userId.toString()
-      )
-    ) {
-      return res.status(403).json({
-        message: "Not authorized to delete messages in this conversation",
-      });
-    }
-
-    await Message.findByIdAndDelete(messageId);
-
-    const lastMessage = await Message.findOne({
+  const scope = req.query.scope === "me" ? "me" : "everyone";
+  if (scope === "me") {
+    await Message.updateOne(
+      { _id: message._id },
+      { $addToSet: { deletedFor: req.user._id } },
+    );
+    const fullConv = await Conversation.findById(conversation._id).select("userSettings").lean();
+    const { getUserSettings } = require("../utils/conversationService");
+    const clearedBefore = getUserSettings(fullConv, req.user._id).clearedBefore;
+    const latestQuery = {
       conversation: conversation._id,
-    })
-      .sort({ timestamp: -1 })
-      .limit(1);
-
-    await Conversation.findByIdAndUpdate(conversation._id, {
-      lastMessage: lastMessage ? lastMessage._id : null,
+      deletedFor: { $ne: req.user._id },
+    };
+    if (clearedBefore) latestQuery.timestamp = { $gt: clearedBefore };
+    const nextLastMessage = await populateMessageQuery(
+      Message.findOne(latestQuery).sort({ timestamp: -1 }),
+    );
+    emitToUsers([req.user._id], "messageDeleted", {
+      messageId: message._id,
+      conversationId: conversation._id,
+      scope: "me",
+      nextLastMessage: nextLastMessage || null,
     });
-
-    const io = getIo();
-    conversation.members.forEach((member) => {
-      io.to(member._id.toString()).emit("messageDeleted", {
-        messageId,
-        conversationId: conversation._id,
-      });
+    return res.status(200).json({
+      message: "Message deleted for you",
+      scope: "me",
+      nextLastMessage: nextLastMessage || null,
     });
-
-    res.status(200).json({ message: "Message deleted successfully" });
-  } catch (error) {
-    console.error("Error in deleteMessage:", error);
-    res.status(500).json({ message: "Server error while deleting message" });
   }
+
+  if (idOf(message.sender) !== idOf(req.user._id)) {
+    return res
+      .status(403)
+      .json({ message: "Not authorized to delete this message for everyone" });
+  }
+
+  await Message.findByIdAndDelete(message._id);
+  if (message.fileUrl) scheduleFileCleanup(message.fileUrl);
+
+  const lastMessage = await populateMessageQuery(
+    Message.findOne({ conversation: conversation._id }).sort({ timestamp: -1 }),
+  );
+  await Conversation.updateOne(
+    { _id: conversation._id },
+    { lastMessage: lastMessage ? lastMessage._id : null },
+  );
+
+  emitToUsers(conversation.members, "messageDeleted", {
+    messageId: message._id,
+    conversationId: conversation._id,
+    scope: "everyone",
+    nextLastMessage: lastMessage || null,
+  });
+
+  res.status(200).json({
+    message: "Message deleted successfully",
+    scope: "everyone",
+    nextLastMessage: lastMessage || null,
+  });
 };
 
 exports.updateMessage = async (req, res) => {
-  try {
-    const { messageId } = req.params;
-    const { content } = req.body;
-    const userId = req.user._id;
+  const access = await getAccessibleMessage(req, res);
+  if (!access) return;
+  const { message, conversation } = access;
 
-    const message = await Message.findById(messageId);
-
-    if (!message) {
-      return res.status(404).json({ error: "Message not found" });
-    }
-
-    if (message.sender.toString() !== userId.toString()) {
-      return res.status(403).json({ error: "Not authorized to edit this message" });
-    }
-
-    message.content = content;
-    message.isEdited = true;
-    message.editedAt = new Date();
-
-    await message.save();
-
-    const updatedMessage = await Message.findById(messageId)
-      .populate("sender", "username avatar email")
-      .populate("conversation", "members name isGroupChat");
-
-    const io = getIo();
-    if (updatedMessage.conversation) {
-      io.to(updatedMessage.conversation._id.toString()).emit(
-        "messageUpdated",
-        updatedMessage,
-      );
-    }
-
-    res.json(updatedMessage);
-  } catch (error) {
-    res.status(500).json({ error: error.message });
+  if (idOf(message.sender) !== idOf(req.user._id)) {
+    return res
+      .status(403)
+      .json({ message: "Not authorized to edit this message" });
   }
+  if (message.type !== "text") {
+    return res.status(400).json({ message: "Only text messages can be edited" });
+  }
+
+  const content = req.body?.content;
+  if (typeof content !== "string" || !content.trim()) {
+    return res.status(400).json({ message: "Message content is required" });
+  }
+  if (content.length > 5000) {
+    return res.status(400).json({ message: "Message is too long" });
+  }
+
+  message.content = content;
+  message.isEdited = true;
+  message.editedAt = new Date();
+  await message.save();
+
+  const updatedMessage = await populateMessage(Message.findById(message._id));
+  broadcastUpdate(conversation, updatedMessage);
+  res.json(updatedMessage);
 };
 
 exports.addReaction = async (req, res) => {
-  try {
-    const { messageId } = req.params;
-    const { emoji } = req.body;
-    const userId = req.user._id;
-
-    if (!emoji) {
-      return res.status(400).json({ error: "Emoji is required" });
-    }
-
-    const message = await Message.findById(messageId);
-    if (!message) return res.status(404).json({ error: "Message not found" });
-
-    message.reactions = message.reactions.filter(
-      (r) => r.user.toString() !== userId.toString(),
-    );
-
-    message.reactions.push({ user: userId, emoji });
-    await message.save();
-
-    const updatedMessage = await Message.findById(messageId)
-      .populate("reactions.user", "username avatar")
-      .populate("conversation", "_id");
-
-    const io = getIo();
-    if (updatedMessage.conversation) {
-      io.to(updatedMessage.conversation._id.toString()).emit(
-        "messageUpdated",
-        updatedMessage,
-      );
-    }
-
-    res.json(updatedMessage);
-  } catch (error) {
-    res.status(500).json({ error: error.message });
+  const { emoji } = req.body || {};
+  if (!ALLOWED_REACTIONS.includes(emoji)) {
+    return res.status(400).json({ message: "Invalid emoji" });
   }
+
+  const access = await getAccessibleMessage(req, res);
+  if (!access) return;
+  const { message, conversation } = access;
+
+  message.reactions = message.reactions.filter(
+    (r) => idOf(r.user) !== idOf(req.user._id),
+  );
+  message.reactions.push({ user: req.user._id, emoji });
+  await message.save();
+
+  const updatedMessage = await populateMessage(Message.findById(message._id));
+  broadcastUpdate(conversation, updatedMessage);
+  res.json(updatedMessage);
 };
 
 exports.removeReaction = async (req, res) => {
-  try {
-    const { messageId } = req.params;
-    const userId = req.user._id;
+  const access = await getAccessibleMessage(req, res);
+  if (!access) return;
+  const { message, conversation } = access;
 
-    const message = await Message.findById(messageId);
-    if (!message) return res.status(404).json({ error: "Message not found" });
+  message.reactions = message.reactions.filter(
+    (r) => idOf(r.user) !== idOf(req.user._id),
+  );
+  await message.save();
 
-    message.reactions = message.reactions.filter(
-      (r) => r.user.toString() !== userId.toString(),
-    );
-    await message.save();
+  const updatedMessage = await populateMessage(Message.findById(message._id));
+  broadcastUpdate(conversation, updatedMessage);
+  res.json(updatedMessage);
+};
 
-    const updatedMessage = await Message.findById(messageId)
-      .populate("reactions.user", "username avatar")
-      .populate("conversation", "_id");
+// GET /api/messages/search?q=
+exports.searchAllMessages = async (req, res) => {
+  const q = typeof req.query.q === "string" ? req.query.q.trim() : "";
+  if (!q) return res.json([]);
 
-    const io = getIo();
-    if (updatedMessage.conversation) {
-      io.to(updatedMessage.conversation._id.toString()).emit(
-        "messageUpdated",
-        updatedMessage,
-      );
-    }
+  const myConvs = await Conversation.find({ members: req.user._id }).select("_id");
+  const convIds = myConvs.map((c) => c._id);
+  if (!convIds.length) return res.json([]);
 
-    res.json(updatedMessage);
-  } catch (error) {
-    res.status(500).json({ error: error.message });
+  const pattern = new RegExp(escapeRegex(q.slice(0, 100)), "i");
+  const now = new Date();
+  const results = await populateMessage(
+    Message.find({
+      conversation: { $in: convIds },
+      deletedFor: { $ne: req.user._id },
+      $and: [
+        { $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] },
+        {
+          $or: [
+            { content: pattern },
+            { fileName: pattern },
+            { "poll.question": pattern },
+          ],
+        },
+      ],
+    })
+      .sort({ timestamp: -1 })
+      .limit(40),
+  ).lean();
+
+  res.json(results);
+};
+
+// POST /api/messages/:messageId/star
+exports.toggleStarMessage = async (req, res) => {
+  const access = await getAccessibleMessage(req, res);
+  if (!access) return;
+  const { message } = access;
+
+  const uid = idOf(req.user._id);
+  const already = (message.starredBy || []).some((id) => idOf(id) === uid);
+  const updated = await populateMessage(
+    Message.findByIdAndUpdate(
+      message._id,
+      already
+        ? { $pull: { starredBy: req.user._id } }
+        : { $addToSet: { starredBy: req.user._id } },
+      { new: true },
+    ),
+  );
+  res.json(updated);
+};
+
+// GET /api/messages/starred?conversationId=
+exports.getStarredMessages = async (req, res) => {
+  const now = new Date();
+  const filter = {
+    starredBy: req.user._id,
+    deletedFor: { $ne: req.user._id },
+    $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }],
+  };
+  if (req.query.conversationId && isValidObjectId(req.query.conversationId)) {
+    filter.conversation = req.query.conversationId;
+  } else {
+    const myConvs = await Conversation.find({ members: req.user._id }).select("_id");
+    filter.conversation = { $in: myConvs.map((c) => c._id) };
   }
+
+  const messages = await populateMessage(
+    Message.find(filter).sort({ timestamp: -1 }).limit(100),
+  ).lean();
+  res.json(messages);
+};
+
+// POST /api/messages/poll
+exports.createPoll = async (req, res) => {
+  const { conversationId, question, options, allowMultiple = false, replyTo } = req.body || {};
+  if (!isValidObjectId(conversationId)) {
+    return res.status(400).json({ message: "Valid conversationId is required." });
+  }
+  if (!isNonEmptyString(question) || question.trim().length > 300) {
+    return res.status(400).json({ message: "Poll question is required (max 300 chars)." });
+  }
+  if (!Array.isArray(options) || options.length < 2 || options.length > 10) {
+    return res.status(400).json({ message: "Provide between 2 and 10 poll options." });
+  }
+
+  const cleanOptions = options
+    .map((o) => (typeof o === "string" ? o.trim() : ""))
+    .filter(Boolean)
+    .slice(0, 10);
+  if (cleanOptions.length < 2) {
+    return res.status(400).json({ message: "At least 2 non-empty options are required." });
+  }
+
+  const populated = await createAndBroadcastMessage({
+    senderId: req.user._id,
+    conversationId,
+    fields: {
+      type: "poll",
+      content: question.trim(),
+      replyTo,
+      poll: {
+        question: question.trim(),
+        allowMultiple: Boolean(allowMultiple),
+        closed: false,
+        options: cleanOptions.map((text) => ({ text: text.slice(0, 120), votes: [] })),
+      },
+    },
+  });
+
+  res.status(201).json(populated);
+};
+
+// POST /api/messages/:messageId/poll/vote
+exports.votePoll = async (req, res) => {
+  const access = await getAccessibleMessage(req, res);
+  if (!access) return;
+  const { message, conversation } = access;
+
+  if (message.type !== "poll" || !message.poll) {
+    return res.status(400).json({ message: "This message is not a poll." });
+  }
+  if (message.poll.closed) {
+    return res.status(400).json({ message: "This poll is closed." });
+  }
+
+  const optionId = String(req.body?.optionId || "");
+  const option = message.poll.options.find((o) => String(o._id) === optionId);
+  if (!option) return res.status(404).json({ message: "Poll option not found." });
+
+  const uid = idOf(req.user._id);
+  const alreadyVotedThis = option.votes.some((v) => idOf(v) === uid);
+
+  if (!message.poll.allowMultiple) {
+    message.poll.options.forEach((o) => {
+      o.votes = o.votes.filter((v) => idOf(v) !== uid);
+    });
+  }
+
+  if (alreadyVotedThis) {
+    option.votes = option.votes.filter((v) => idOf(v) !== uid);
+  } else {
+    option.votes.push(req.user._id);
+  }
+
+  await message.save();
+  const updated = await populateMessage(Message.findById(message._id));
+  broadcastUpdate(conversation, updated);
+  res.json(updated);
+};
+
+// POST /api/messages/:messageId/poll/close
+exports.closePoll = async (req, res) => {
+  const access = await getAccessibleMessage(req, res);
+  if (!access) return;
+  const { message, conversation } = access;
+
+  if (message.type !== "poll" || !message.poll) {
+    return res.status(400).json({ message: "This message is not a poll." });
+  }
+  const canClose =
+    idOf(message.sender) === idOf(req.user._id) || isGroupAdmin(conversation, req.user._id);
+  if (!canClose) {
+    return res.status(403).json({ message: "Only the poll creator or an admin can close this poll." });
+  }
+
+  message.poll.closed = true;
+  await message.save();
+  const updated = await populateMessage(Message.findById(message._id));
+  broadcastUpdate(conversation, updated);
+  res.json(updated);
+};
+
+// POST /api/messages/scheduled
+exports.scheduleMessage = async (req, res) => {
+  const { conversationId, content, scheduledFor, type = "text", replyTo, location, sharedContact } =
+    req.body || {};
+
+  if (!isValidObjectId(conversationId)) {
+    return res.status(400).json({ message: "Valid conversationId is required." });
+  }
+  const conv = await Conversation.findById(conversationId);
+  if (!conv || !conv.members.some((m) => idOf(m) === idOf(req.user._id))) {
+    return res.status(403).json({ message: "Not a member of this conversation." });
+  }
+  if (conv.isGroupChat && conv.onlyAdminsCanPost && !isGroupAdmin(conv, req.user._id)) {
+    return res.status(403).json({ message: "Only group admins can send messages in this group." });
+  }
+
+  const when = new Date(scheduledFor);
+  if (Number.isNaN(when.getTime()) || when.getTime() <= Date.now() + 5000) {
+    return res.status(400).json({ message: "Pick a scheduled time at least 5 seconds in the future." });
+  }
+  if (when.getTime() > Date.now() + 90 * 24 * 3600 * 1000) {
+    return res.status(400).json({ message: "Messages can be scheduled up to 90 days ahead." });
+  }
+  if (type === "text" && !isNonEmptyString(content)) {
+    return res.status(400).json({ message: "Message content is required." });
+  }
+
+  const doc = await ScheduledMessage.create({
+    sender: req.user._id,
+    conversation: conversationId,
+    content: typeof content === "string" ? content.trim().slice(0, 5000) : "",
+    type: ["text", "gif", "sticker", "location", "contact"].includes(type) ? type : "text",
+    replyTo: isValidObjectId(replyTo) ? replyTo : null,
+    location,
+    sharedContact,
+    scheduledFor: when,
+  });
+
+  res.status(201).json(doc);
+};
+
+// GET /api/messages/scheduled
+exports.listScheduledMessages = async (req, res) => {
+  const filter = { sender: req.user._id, status: "pending" };
+  if (req.query.conversationId && isValidObjectId(req.query.conversationId)) {
+    filter.conversation = req.query.conversationId;
+  }
+  const items = await ScheduledMessage.find(filter)
+    .populate("conversation", "name isGroupChat")
+    .sort({ scheduledFor: 1 })
+    .limit(50);
+  res.json(items);
+};
+
+// DELETE /api/messages/scheduled/:scheduledId
+exports.cancelScheduledMessage = async (req, res) => {
+  const { scheduledId } = req.params;
+  if (!isValidObjectId(scheduledId)) {
+    return res.status(400).json({ message: "Invalid scheduled message ID." });
+  }
+  const deleted = await ScheduledMessage.findOneAndUpdate(
+    { _id: scheduledId, sender: req.user._id, status: "pending" },
+    { $set: { status: "cancelled" } },
+    { new: true },
+  );
+  if (!deleted) return res.status(404).json({ message: "Scheduled message not found." });
+  res.json({ message: "Scheduled message cancelled.", _id: deleted._id });
+};
+
+// GET /api/messages/link-preview?url=
+exports.getLinkPreview = async (req, res) => {
+  const url = typeof req.query.url === "string" ? req.query.url.trim() : "";
+  if (!url) return res.status(400).json({ message: "url query param is required" });
+  const preview = await fetchLinkPreview(url);
+  if (!preview) return res.status(404).json({ message: "No preview available" });
+  res.json(preview);
+};
+
+// GET /api/messages/gifs?q=
+exports.searchGifsAndStickers = async (req, res) => {
+  const q = typeof req.query.q === "string" ? req.query.q.trim().toLowerCase() : "";
+  let gifs = CURATED_GIFS;
+
+  if (process.env.GIPHY_API_KEY && q) {
+    try {
+      const apiUrl = `https://api.giphy.com/v1/gifs/search?api_key=${encodeURIComponent(
+        process.env.GIPHY_API_KEY,
+      )}&q=${encodeURIComponent(q)}&limit=16&rating=pg`;
+      const resp = await fetch(apiUrl);
+      if (resp.ok) {
+        const json = await resp.json();
+        gifs = (json.data || []).map((g) => ({
+          id: g.id,
+          title: g.title || "GIF",
+          url: g.images?.fixed_height?.url || g.images?.original?.url,
+          previewText: g.title || "GIF",
+        }));
+      }
+    } catch (_err) {
+      // Fall back to curated GIFs if Giphy is unreachable.
+    }
+  } else if (q) {
+    const filtered = CURATED_GIFS.filter(
+      (g) => g.title.toLowerCase().includes(q) || g.previewText.toLowerCase().includes(q),
+    );
+    gifs = filtered.length ? filtered : CURATED_GIFS;
+  }
+
+  const stickers = q
+    ? CURATED_STICKERS.filter(
+        (s) => s.label.toLowerCase().includes(q) || s.text.toLowerCase().includes(q),
+      )
+    : CURATED_STICKERS;
+
+  res.json({ gifs, stickers: stickers.length ? stickers : CURATED_STICKERS });
 };

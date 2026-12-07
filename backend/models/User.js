@@ -31,12 +31,56 @@ const userSchema = new mongoose.Schema(
       lowercase: true,
       validate: [validator.isEmail, "Please provide a valid email"],
     },
+    // Optional mobile number (normalized, with country code). Can be used to log in.
+    phone: {
+      type: String,
+      trim: true,
+    },
     password: {
       type: String,
       required: [true, "Please provide a password"],
       minlength: 6,
       select: false,
     },
+    // "admin" can open the admin site (set via ADMIN_EMAILS or by another admin).
+    role: { type: String, enum: ["user", "admin"], default: "user", index: true },
+    accountStatus: {
+      type: String,
+      enum: ["active", "suspended", "banned"],
+      default: "active",
+      index: true,
+    },
+    suspendedUntil: Date, // null while suspended = until an admin lifts it
+    banReason: { type: String, maxlength: 500 },
+    resetPasswordTokenHash: { type: String, select: false },
+    resetPasswordExpires: { type: Date, select: false },
+    privacy: {
+      showOnlineStatus: {
+        type: String,
+        enum: ["everyone", "friends", "nobody"],
+        default: "everyone",
+      },
+      showLastSeen: {
+        type: String,
+        enum: ["everyone", "friends", "nobody"],
+        default: "everyone",
+      },
+      sendReadReceipts: {
+        type: Boolean,
+        default: true,
+      },
+    },
+    googleDrive: {
+      connected: { type: Boolean, default: false },
+      email: { type: String, default: "" },
+      accessToken: { type: String, select: false },
+      refreshToken: { type: String, select: false },
+      expiresAt: { type: Date, select: false },
+    },
+    lastLoginAt: Date,
+    lastLoginIp: String,
+    // Hashes of "browser|OS" seen before: a new one triggers a login alert.
+    knownDevices: [String],
     avatar: {
       type: String,
       default: "/uploads/default.jpg",
@@ -75,6 +119,11 @@ const userSchema = new mongoose.Schema(
 );
 
 userSchema.index({ username: "text" });
+// Unique only when a phone is set (many users may have no phone at all).
+userSchema.index(
+  { phone: 1 },
+  { unique: true, partialFilterExpression: { phone: { $type: "string" } } },
+);
 
 // Password hashing middleware
 userSchema.pre("save", async function (next) {

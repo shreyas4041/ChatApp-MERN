@@ -3,10 +3,7 @@ const config = require("./index");
 
 const connectDB = async () => {
   try {
-    await mongoose.connect(config.mongoURI, {
-      useNewUrlParser: true,
-      useUnifiedTopology: true,
-    });
+    await mongoose.connect(config.mongoURI);
     console.log("MongoDB Connected...");
   } catch (err) {
     console.error(err.message);

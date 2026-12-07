@@ -1,159 +1,63 @@
 import React from "react";
-import {
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  DialogActions,
-  Button,
-  IconButton,
-  Box,
-  Typography,
-} from "@mui/material";
-import CloseIcon from "@mui/icons-material/Close";
-import DownloadIcon from "@mui/icons-material/Download";
+import { Download } from "lucide-react";
+import { Button, Modal } from "../ui";
 
-const MediaPreviewModal = ({
-  open,
-  onClose,
-  fileUrl,
-  fileName,
-  fileType,
-  mimeType,
-}) => {
-  // Function to determine how to render the media based on its type
+const MediaPreviewModal = ({ open, onClose, fileUrl, fileName, fileType, mimeType }) => {
   const renderMedia = () => {
     switch (fileType) {
       case "image":
       case "gif":
-        return (
-          <img
-            src={fileUrl}
-            alt={fileName || "Media"}
-            style={{
-              maxWidth: "100%",
-              maxHeight: "70vh",
-              objectFit: "contain",
-              borderRadius: "8px",
-            }}
-          />
-        );
+        return <img src={fileUrl} alt={fileName || "Media"} className="mx-auto max-h-[70dvh] max-w-full rounded-xl object-contain" />;
       case "video":
-        return (
-          <video
-            src={fileUrl}
-            controls
-            style={{
-              maxWidth: "100%",
-              maxHeight: "70vh",
-              borderRadius: "8px",
-            }}
-          />
-        );
+        return <video src={fileUrl} controls className="mx-auto max-h-[70dvh] max-w-full rounded-xl" />;
       case "audio":
-        return (
-          <audio
-            src={fileUrl}
-            controls
-            style={{
-              width: "100%",
-              maxWidth: "400px",
-            }}
-          />
-        );
-      case "file":
+        return <audio src={fileUrl} controls className="w-full" />;
+      default:
         if (mimeType === "application/pdf") {
           return (
-            <Box
-              sx={{
-                width: "100%",
-                height: "70vh",
-                border: "1px solid #e0e0e0",
-                borderRadius: "8px",
-                overflow: "hidden",
-              }}
-            >
-              <iframe
-                src={fileUrl}
-                title={fileName || "PDF Preview"}
-                style={{
-                  width: "100%",
-                  height: "100%",
-                  border: "none",
-                }}
-              />
-            </Box>
+            <iframe
+              src={fileUrl}
+              title={fileName || "PDF preview"}
+              className="h-[70dvh] w-full rounded-xl border border-line"
+            />
           );
         }
         return (
-          <Typography variant="body1" color="textSecondary">
-            Preview not available for this file type.{" "}
-            <a
-              href={fileUrl}
-              download={fileName || true}
-              style={{ color: "#1976d2", textDecoration: "none" }}
-            >
-              Download to view
-            </a>
-          </Typography>
-        );
-      default:
-        return (
-          <Typography variant="body1" color="error">
-            Unsupported media type
-          </Typography>
+          <p className="py-8 text-center text-muted">
+            Preview not available for this file type. Use Download to open it.
+          </p>
         );
     }
   };
 
   return (
-    <Dialog
+    <Modal
       open={open}
       onClose={onClose}
-      maxWidth="md"
-      fullWidth
-      sx={{
-        "& .MuiDialog-paper": {
-          borderRadius: "12px",
-          bgcolor: "background.paper",
-        },
-      }}
-      aria-labelledby="media-preview-title"
+      title={fileName || "Preview"}
+      size="xl"
+      footer={
+        <>
+          <Button
+            as="a"
+            href={fileUrl}
+            download={fileName || true}
+            target="_blank"
+            rel="noopener noreferrer"
+            variant="soft"
+            startIcon={<Download size={16} />}
+          >
+            Download
+          </Button>
+          <Button variant="outline" onClick={onClose}>
+            Close
+          </Button>
+        </>
+      }
     >
-      <DialogTitle
-        sx={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-        }}
-      >
-        <Typography variant="h6" id="media-preview-title">
-          {fileName || "Media Preview"}
-        </Typography>
-        <IconButton onClick={onClose} aria-label="Close preview">
-          <CloseIcon />
-        </IconButton>
-      </DialogTitle>
-      <DialogContent sx={{ display: "flex", justifyContent: "center", p: 2 }}>
-        {renderMedia()}
-      </DialogContent>
-      <DialogActions sx={{ p: 2 }}>
-        <Button
-          variant="contained"
-          startIcon={<DownloadIcon />}
-          href={fileUrl}
-          download={fileName || true}
-          sx={{ mr: 1 }}
-          aria-label="Download media"
-        >
-          Download
-        </Button>
-        <Button onClick={onClose} variant="outlined" aria-label="Close preview">
-          Close
-        </Button>
-      </DialogActions>
-    </Dialog>
+      {renderMedia()}
+    </Modal>
   );
 };
 
 export default MediaPreviewModal;
-

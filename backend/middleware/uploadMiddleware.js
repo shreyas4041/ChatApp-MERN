@@ -1,7 +1,7 @@
-// backend/middleware/uploadMiddleware.js
 const multer = require("multer");
 const path = require("path");
 const fs = require("fs");
+const { logSecurityEvent } = require("./securityLogger");
 
 // Function to determine the subdirectory based on mimetype
 const getDestinationDirectory = (mimetype) => {
@@ -17,20 +17,18 @@ const getDestinationDirectory = (mimetype) => {
     mimetype ===
       "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
     mimetype === "text/plain"
-    // Add other document types here that should go into 'files'
   ) {
-    return "documents"; // Changed from 'files' to 'documents' for clarity, you can keep 'files'
+    return "documents";
   }
-  return "others"; // A fallback directory for anything else
+  return "others";
 };
 
 const storage = multer.diskStorage({
   destination: function (req, file, cb) {
-    const baseUploadPath = path.join(__dirname, "../uploads"); // Base 'uploads' directory
+    const baseUploadPath = path.join(__dirname, "../uploads");
     const subDirectory = getDestinationDirectory(file.mimetype);
     const finalUploadPath = path.join(baseUploadPath, subDirectory);
 
-    // Ensure the base uploads directory exists
     if (!fs.existsSync(baseUploadPath)) {
       try {
         fs.mkdirSync(baseUploadPath, { recursive: true });
@@ -47,7 +45,7 @@ const storage = multer.diskStorage({
         fs.mkdirSync(finalUploadPath, { recursive: true });
         console.log(
           `Subdirectory '${subDirectory}' created in uploads:`,
-          finalUploadPath
+          finalUploadPath,
         );
       } catch (err) {
         console.error(`Error creating subdirectory '${subDirectory}':`, err);
@@ -57,41 +55,37 @@ const storage = multer.diskStorage({
     cb(null, finalUploadPath); // Save files to the dynamic subdirectory
   },
   filename: function (req, file, cb) {
-    // Using a more unique filename to avoid potential collisions
-    // cb(
-    //   null,
-    //   Date.now() +
-    //     "-" +
-    //     Math.round(Math.random() * 1e9) +
-    //     path.extname(file.originalname)
-    // );
-    // Or keep your original:
+    const originalExtension = path.extname(file.originalname);
+    const sanitizedBaseName = path
+      .basename(file.originalname, originalExtension)
+      .replace(/[^a-zA-Z0-9-_]/g, "_")
+      .slice(0, 60);
+
     cb(
       null,
-      file.originalname + "-" + Date.now() + path.extname(file.originalname)
+      `${sanitizedBaseName || "upload"}-${Date.now()}-${Math.round(
+        Math.random() * 1e9,
+      )}${originalExtension.toLowerCase()}`,
     );
   },
 });
 
 const fileFilter = (req, file, cb) => {
-  console.log("[FileFilter] ENTERED. File details:", {
-    originalname: file.originalname,
-    mimetype: file.mimetype,
-    fieldname: file.fieldname,
-    size: file.size,
-  });
-
   const allowedTypes = [
     "image/jpeg",
     "image/png",
     "image/gif",
     "image/webp",
     "video/mp4",
+    "video/webm",
     "video/mpeg",
     "video/quicktime",
     "audio/mpeg",
     "audio/mp3",
     "audio/wav",
+    "audio/webm",
+    "audio/ogg",
+    "audio/mp4",
     "application/pdf",
     "application/msword",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -122,6 +116,10 @@ const fileFilter = (req, file, cb) => {
   if (allowedTypes.includes(file.mimetype)) {
     cb(null, true); // Accept the file
   } else {
+    logSecurityEvent("upload_rejected_type", {
+      mimetype: file.mimetype,
+      originalname: file.originalname,
+    });
     cb(new Error(`Unsupported file type: ${file.mimetype}`), false);
   }
 };
@@ -136,24 +134,21 @@ module.exports = (fieldName) => (req, res, next) => {
   const uploader = upload.single(fieldName);
 
   uploader(req, res, function (err) {
-    if (err) {
-      console.error(
-        "[UploadMiddleware] Error received by uploader callback:",
-        err
-      );
-    } else {
-      console.log("[UploadMiddleware] Uploader callback received NO error.");
-    }
-
-    // Your existing error handling
     if (err instanceof multer.MulterError) {
-      return res
-        .status(400)
-        .json({ message: `File Upload Error (Multer): ${err.message}` });
+      const error = new Error("Invalid file upload request.");
+      error.statusCode = err.code === "LIMIT_FILE_SIZE" ? 413 : 400;
+      error.publicMessage =
+        err.code === "LIMIT_FILE_SIZE"
+          ? "Uploaded file is too large."
+          : "Invalid file upload request.";
+      logSecurityEvent("upload_multer_error", { code: err.code }, req);
+      return next(error);
     } else if (err) {
-      return res
-        .status(400)
-        .json({ message: err.message || "File upload failed." });
+      const error = new Error("File upload failed.");
+      error.statusCode = 400;
+      error.publicMessage = "File upload failed.";
+      logSecurityEvent("upload_failed", { error: err.message }, req);
+      return next(error);
     }
     next();
   });

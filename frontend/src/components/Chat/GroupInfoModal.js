@@ -1,36 +1,32 @@
-import React, { useState } from "react";
-import { useSelector, useDispatch } from "react-redux";
+import React, { useEffect, useState } from "react";
+import { useDispatch, useSelector } from "react-redux";
+import { toast } from "react-toastify";
 import {
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  DialogActions,
-  Button,
-  List,
-  ListItem,
-  ListItemAvatar,
-  Avatar,
-  ListItemText,
-  IconButton,
-  Typography,
-  Box,
-  TextField,
-  CircularProgress,
-  Divider,
-  Tooltip,
-} from "@mui/material";
-import EditIcon from "@mui/icons-material/Edit";
-import PersonAddIcon from "@mui/icons-material/PersonAdd";
-import ExitToAppIcon from "@mui/icons-material/ExitToApp";
-import RemoveCircleOutlineIcon from "@mui/icons-material/RemoveCircleOutline";
-import AddMemberModal from "./AddMemberModal";
+  Check,
+  Copy,
+  Link2,
+  LogOut,
+  Pencil,
+  RefreshCw,
+  Shield,
+  ShieldOff,
+  Trash2,
+  UserPlus,
+  UserX,
+  X,
+} from "lucide-react";
 import {
-  renameGroupAction,
+  deleteConversation,
+  generateGroupInviteLink,
   removeUserFromGroup,
+  renameGroupAction,
+  revokeGroupInviteLink,
+  updateGroupAdmins,
+  updateGroupSettings,
 } from "../../redux/actions/chatActions";
 import { fetchFriends } from "../../redux/actions/friendRequestActions";
-import getAvatarUrl from "../../utils/avatarUtils";
-import CheckIcon from "@mui/icons-material/Check";
+import { Alert, Avatar, Button, Chip, IconButton, Input, Modal } from "../ui";
+import AddMemberModal from "./AddMemberModal";
 
 const GroupInfoModal = ({ open, onClose, conversation, currentUser }) => {
   const dispatch = useDispatch();
@@ -38,264 +34,279 @@ const GroupInfoModal = ({ open, onClose, conversation, currentUser }) => {
 
   const [isEditingName, setIsEditingName] = useState(false);
   const [newGroupName, setNewGroupName] = useState(conversation.name);
-  const [isAddMemberModalOpen, setAddMemberModalOpen] = useState(false);
-  const [loadingAction, setLoadingAction] = useState(null);
+  const [isAddMemberOpen, setAddMemberOpen] = useState(false);
+  const [busy, setBusy] = useState(null);
+  const [error, setError] = useState("");
 
-  const isAdmin = currentUser._id === conversation.admin?._id;
+  const adminSet = new Set([
+    ...(conversation.adminIds || []),
+    ...(conversation.admin ? [conversation.admin?._id || conversation.admin] : []),
+  ]);
+  const isAdmin = adminSet.has(currentUser._id);
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (open) {
       setNewGroupName(conversation.name);
       setIsEditingName(false);
+      setError("");
       dispatch(fetchFriends());
     }
   }, [open, conversation.name, dispatch]);
 
-  const handleRenameToggle = () => {
-    if (isEditingName) {
-      if (newGroupName.trim() && newGroupName !== conversation.name) {
-        setLoadingAction("rename");
-        dispatch(renameGroupAction(conversation._id, newGroupName.trim()))
-          .then(() => setIsEditingName(false))
-          .catch((err) =>
-            alert(`Error renaming group: ${err.message || "Failed"}`)
-          )
-          .finally(() => setLoadingAction(null));
-      } else {
-        setIsEditingName(false);
-        setNewGroupName(conversation.name);
-      }
-    } else {
-      setIsEditingName(true);
+  const run = async (key, action) => {
+    setBusy(key);
+    setError("");
+    try {
+      await action();
+    } catch (err) {
+      setError(err.response?.data?.message || err.message || "Something went wrong");
+    } finally {
+      setBusy(null);
     }
   };
 
-  const handleOpenAddMemberModal = () => setAddMemberModalOpen(true);
-  const handleCloseAddMemberModal = () => setAddMemberModalOpen(false);
+  const saveName = () => {
+    const name = newGroupName.trim();
+    if (!name || name === conversation.name) {
+      setIsEditingName(false);
+      setNewGroupName(conversation.name);
+      return;
+    }
+    run("rename", async () => {
+      await dispatch(renameGroupAction(conversation._id, name));
+      setIsEditingName(false);
+    });
+  };
 
-  const handleRemoveMember = (memberId) => {
-    if (window.confirm("Are you sure you want to remove this member?")) {
-      setLoadingAction(`remove_${memberId}`);
-      dispatch(removeUserFromGroup(conversation._id, memberId))
-        .catch((err) =>
-          alert(`Error removing member: ${err.message || "Failed"}`)
-        )
-        .finally(() => setLoadingAction(null));
+  const removeMember = (memberId) => {
+    if (window.confirm("Remove this member from the group?")) {
+      run(`remove_${memberId}`, () => dispatch(removeUserFromGroup(conversation._id, memberId)));
     }
   };
 
-  const handleLeaveGroup = () => {
-    if (window.confirm("Are you sure you want to leave this group?")) {
-      setLoadingAction("leave");
-      dispatch(removeUserFromGroup(conversation._id, currentUser._id))
-        .then(() => onClose())
-        .catch((err) =>
-          alert(`Error leaving group: ${err.message || "Failed"}`)
-        )
-        .finally(() => setLoadingAction(null));
+  const leave = () => {
+    if (window.confirm("Leave this group?")) {
+      run("leave", async () => {
+        await dispatch(removeUserFromGroup(conversation._id, currentUser._id));
+        onClose();
+      });
     }
   };
 
-  const handleDeleteGroup = () => {
-    if (
-      window.confirm(
-        `Are you sure you want to delete "${conversation.name}"? This action cannot be undone.`
-      )
-    ) {
-      setLoadingAction("delete");
-      // Assuming you have a deleteGroupAction
-      // dispatch(deleteGroupAction(conversation._id))
-      //   .then(() => {
-      //     dispatch(clearActiveConversation()); // Clear active convo state
-      //     onClose(); // Close modal
-      //   })
-      //   .catch((err) => alert(`Error deleting group: ${err.response?.data?.message || err.message || "Failed"}`))
-      //   .finally(() => setLoadingAction(null));
-      alert("Delete Group functionality not fully implemented."); // Placeholder
-      setLoadingAction(null);
+  const deleteGroup = () => {
+    if (window.confirm(`Delete “${conversation.name}” for everyone? This cannot be undone.`)) {
+      run("delete", async () => {
+        await dispatch(deleteConversation(conversation._id));
+        onClose();
+      });
+    }
+  };
+
+  const inviteUrl = conversation.inviteCode
+    ? `${window.location.origin}/join/${conversation.inviteCode}`
+    : "";
+
+  const copyInvite = async () => {
+    if (!inviteUrl) return;
+    try {
+      await navigator.clipboard.writeText(inviteUrl);
+      toast.success("Invite link copied!");
+    } catch {
+      toast.info(inviteUrl);
     }
   };
 
   return (
     <>
-      <Dialog
-        open={open}
-        onClose={onClose}
-        maxWidth="xs"
-        fullWidth
-        scroll="paper"
-      >
-        <DialogTitle
-          sx={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            pb: isEditingName ? 1 : 2,
-            borderBottom: (theme) => `1px solid ${theme.palette.divider}`,
-          }}
-        >
-          {isEditingName && isAdmin ? (
-            <TextField
-              value={newGroupName}
-              onChange={(e) => setNewGroupName(e.target.value)}
-              size="small"
-              variant="standard"
-              fullWidth
-              autoFocus
-              onBlur={handleRenameToggle}
-              onKeyPress={(e) => e.key === "Enter" && handleRenameToggle()}
-              sx={{ mr: 1 }}
-              InputProps={{ disableUnderline: true }}
-            />
-          ) : (
-            <Typography variant="h6" noWrap title={conversation.name}>
-              {conversation.name}
-            </Typography>
-          )}
-          {isAdmin && (
-            <Tooltip title={isEditingName ? "Save Name" : "Rename Group"}>
-              <span>
-                <IconButton
-                  onClick={handleRenameToggle}
-                  size="small"
-                  disabled={
-                    loadingAction === "rename" ||
-                    (isEditingName && newGroupName.trim() === "")
-                  }
-                >
-                  {loadingAction === "rename" ? (
-                    <CircularProgress size={20} color="inherit" />
-                  ) : isEditingName ? (
-                    <CheckIcon fontSize="small" />
-                  ) : (
-                    <EditIcon fontSize="small" />
-                  )}
-                </IconButton>
-              </span>
-            </Tooltip>
-          )}
-        </DialogTitle>
-        <DialogContent dividers>
-          <Box
-            sx={{
-              mb: 2,
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-            }}
-          >
-            <Typography variant="subtitle1">
-              Members ({conversation?.members?.length || 0})
-            </Typography>
-            {isAdmin && (
-              <Button
-                startIcon={<PersonAddIcon />}
-                onClick={handleOpenAddMemberModal}
-                size="small"
-                variant="outlined"
-              >
-                Add
-              </Button>
-            )}
-          </Box>
-          <List dense sx={{ maxHeight: 300, overflowY: "auto" }}>
-            {(conversation?.members || []).map((member) => (
-              <ListItem
-                key={member._id}
-                secondaryAction={
-                  isAdmin && member._id !== currentUser?._id ? (
-                    <Tooltip title="Remove member">
-                      <span>
-                        <IconButton
-                          edge="end"
-                          onClick={() => handleRemoveMember(member._id)}
-                          size="small"
-                          disabled={loadingAction === `remove_${member._id}`}
-                        >
-                          {loadingAction === `remove_${member._id}` ? (
-                            <CircularProgress size={18} color="inherit" />
-                          ) : (
-                            <RemoveCircleOutlineIcon color="error" />
-                          )}
-                        </IconButton>
-                      </span>
-                    </Tooltip>
-                  ) : null
-                }
-              >
-                <ListItemAvatar>
-                  <Avatar
-                    src={getAvatarUrl(member.avatar)}
-                    alt={member.username}
-                  />{" "}
-                </ListItemAvatar>
-                <ListItemText
-                  primary={member.username}
-                  secondary={
-                    member._id === conversation?.admin?._id ? "Admin" : null
-                  }
+      <Modal open={open} onClose={onClose} title="Group info" size="sm">
+        {error && <Alert className="mb-4">{error}</Alert>}
+
+        <div className="mb-6 flex flex-col items-center text-center">
+          <Avatar src={conversation.groupAvatar} name={conversation.name} size={84} />
+          <div className="mt-3 flex w-full items-center justify-center gap-1">
+            {isEditingName && isAdmin ? (
+              <>
+                <Input
+                  autoFocus
+                  maxLength={50}
+                  aria-label="Group name"
+                  value={newGroupName}
+                  onChange={(e) => setNewGroupName(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && saveName()}
+                  wrapperClassName="w-56"
                 />
-              </ListItem>
-            ))}
-          </List>
+                <IconButton tone="accent" label="Save name" onClick={saveName} disabled={busy === "rename"}>
+                  <Check size={18} />
+                </IconButton>
+                <IconButton label="Cancel" onClick={() => setIsEditingName(false)}>
+                  <X size={18} />
+                </IconButton>
+              </>
+            ) : (
+              <>
+                <h3 className="truncate text-xl font-bold text-ink">{conversation.name}</h3>
+                {isAdmin && (
+                  <IconButton size="sm" label="Rename group" onClick={() => setIsEditingName(true)}>
+                    <Pencil size={15} />
+                  </IconButton>
+                )}
+              </>
+            )}
+          </div>
+          <p className="text-sm text-muted">
+            {conversation.members.length} members · {adminSet.size} {adminSet.size === 1 ? "admin" : "admins"}
+          </p>
+        </div>
 
-          <Divider sx={{ my: 2 }} />
+        {isAdmin && (
+          <div className="mb-5 space-y-3 rounded-2xl border border-line bg-elevated/50 p-3.5">
+            <label className="flex cursor-pointer items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-semibold text-ink">Only admins can post</p>
+                <p className="text-xs text-muted">Restrict sending messages to group admins.</p>
+              </div>
+              <input
+                type="checkbox"
+                checked={Boolean(conversation.onlyAdminsCanPost)}
+                disabled={busy === "settings"}
+                onChange={(e) =>
+                  run("settings", () =>
+                    dispatch(updateGroupSettings(conversation._id, { onlyAdminsCanPost: e.target.checked })),
+                  )
+                }
+                className="h-4 w-4 rounded border-line text-accent"
+              />
+            </label>
 
-          <Box
-            sx={{
-              display: "flex",
-              flexDirection: "column",
-              gap: 2,
-            }}
+            <div className="border-t border-line pt-3">
+              <p className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted">
+                <Link2 size={13} /> Group invite link
+              </p>
+              {inviteUrl ? (
+                <div className="space-y-2">
+                  <p className="truncate rounded-xl bg-surface px-3 py-2 font-mono text-xs text-ink">
+                    {inviteUrl}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button size="sm" variant="soft" startIcon={<Copy size={14} />} onClick={copyInvite}>
+                      Copy
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      loading={busy === "invite"}
+                      startIcon={<RefreshCw size={14} />}
+                      onClick={() => run("invite", () => dispatch(generateGroupInviteLink(conversation._id)))}
+                    >
+                      Reset
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="danger-soft"
+                      loading={busy === "revoke"}
+                      onClick={() => run("revoke", () => dispatch(revokeGroupInviteLink(conversation._id)))}
+                    >
+                      Revoke
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="soft"
+                  loading={busy === "invite"}
+                  startIcon={<Link2 size={14} />}
+                  onClick={() => run("invite", () => dispatch(generateGroupInviteLink(conversation._id)))}
+                >
+                  Create invite link
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+
+        <div className="mb-2 flex items-center justify-between">
+          <h4 className="text-sm font-semibold text-ink">Members</h4>
+          {isAdmin && (
+            <Button size="sm" variant="soft" startIcon={<UserPlus size={15} />} onClick={() => setAddMemberOpen(true)}>
+              Add
+            </Button>
+          )}
+        </div>
+
+        <ul className="-mx-2 mb-6 flex flex-col">
+          {conversation.members.map((member) => {
+            const memberIsAdmin = adminSet.has(member._id);
+            return (
+              <li key={member._id} className="flex items-center gap-3 rounded-2xl px-2 py-2">
+                <Avatar src={member.avatar} name={member.username} size={40} presence={member.online ? "online" : "offline"} />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-medium text-ink">
+                    {member.username}
+                    {member._id === currentUser._id && <span className="text-muted"> (you)</span>}
+                  </p>
+                </div>
+                {memberIsAdmin && <Chip tone="accent">Admin</Chip>}
+                {isAdmin && member._id !== currentUser._id && (
+                  <div className="flex items-center gap-1">
+                    <IconButton
+                      size="sm"
+                      label={memberIsAdmin ? `Remove admin from ${member.username}` : `Make ${member.username} admin`}
+                      disabled={busy === `admin_${member._id}`}
+                      onClick={() =>
+                        run(`admin_${member._id}`, () =>
+                          dispatch(updateGroupAdmins(conversation._id, member._id, !memberIsAdmin)),
+                        )
+                      }
+                    >
+                      {memberIsAdmin ? <ShieldOff size={16} /> : <Shield size={16} />}
+                    </IconButton>
+                    <IconButton
+                      tone="danger"
+                      size="sm"
+                      label={`Remove ${member.username}`}
+                      disabled={busy === `remove_${member._id}`}
+                      onClick={() => removeMember(member._id)}
+                    >
+                      <UserX size={17} />
+                    </IconButton>
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+
+        <div className="flex flex-col gap-2">
+          <Button
+            fullWidth
+            variant="outline"
+            loading={busy === "leave"}
+            startIcon={<LogOut size={17} />}
+            onClick={leave}
           >
-            {!isAdmin && (
-              <Button
-                fullWidth
-                variant="outlined"
-                color="error"
-                startIcon={<ExitToAppIcon />}
-                onClick={handleLeaveGroup}
-                disabled={loadingAction === "leave"}
-              >
-                {loadingAction === "leave" ? (
-                  <CircularProgress size={24} color="inherit" />
-                ) : (
-                  "Leave Group"
-                )}
-              </Button>
-            )}
-            {isAdmin && (
-              <Button
-                fullWidth
-                variant="outlined"
-                color="error"
-                startIcon={<RemoveCircleOutlineIcon />}
-                onClick={handleDeleteGroup}
-                disabled={loadingAction === "delete"}
-              >
-                {loadingAction === "delete" ? (
-                  <CircularProgress size={24} color="inherit" />
-                ) : (
-                  "Delete Group"
-                )}
-              </Button>
-            )}
-          </Box>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={onClose} color="primary">
-            Close
+            Leave group
           </Button>
-        </DialogActions>
-      </Dialog>
-      {isAdmin && (
-        <AddMemberModal
-          open={isAddMemberModalOpen}
-          onClose={handleCloseAddMemberModal}
-          conversation={conversation}
-          allFriends={allFriends}
-        />
-      )}
+          {isAdmin && (
+            <Button
+              fullWidth
+              variant="danger-soft"
+              loading={busy === "delete"}
+              startIcon={<Trash2 size={17} />}
+              onClick={deleteGroup}
+            >
+              Delete group
+            </Button>
+          )}
+        </div>
+      </Modal>
+
+      <AddMemberModal
+        open={isAddMemberOpen}
+        onClose={() => setAddMemberOpen(false)}
+        conversation={conversation}
+        allFriends={allFriends}
+      />
     </>
   );
 };

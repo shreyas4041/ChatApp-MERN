@@ -40,9 +40,20 @@ api.interceptors.request.use(
 api.interceptors.response.use(
   (response) => response,
   (error) => {
+    // Only 401 means the session/token is invalid. 403 is a business rule
+    // ("you blocked this user", "admin only"...), and a 401 from the login or
+    // register form just means wrong credentials.
+    const requestUrl = error.config?.url || "";
+    const isCredentialRequest =
+      requestUrl.includes("/auth/login") ||
+      requestUrl.includes("/auth/register");
+    const hadToken = Boolean(error.config?.headers?.Authorization);
+
     if (
       error.response &&
-      (error.response.status === 401 || error.response.status === 403)
+      error.response.status === 401 &&
+      hadToken &&
+      !isCredentialRequest
     ) {
       console.error(
         "API Interceptor: Auth Error - ",

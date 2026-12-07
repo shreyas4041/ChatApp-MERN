@@ -6,6 +6,7 @@ import {
   LOGIN_FAIL,
   USER_LOADED,
   AUTH_ERROR,
+  AUTH_LOAD_FAILED_TEMPORARILY,
   LOGOUT,
   SET_LOADING_AUTH,
   CLEAR_AUTH_ERROR,
@@ -23,20 +24,30 @@ export const loadUser = () => async (dispatch) => {
       payload: res.data,
     });
   } catch (err) {
+    const status = err.response?.status;
+    const message = err.response?.data?.message || err.message;
+    // Only a rejected token ends the session. Network errors / 5xx keep it.
     dispatch({
-      type: AUTH_ERROR,
-      payload: err.response?.data?.message || err.message,
+      type: status === 401 || status === 403 ? AUTH_ERROR : AUTH_LOAD_FAILED_TEMPORARILY,
+      payload: message,
     });
-    // Removed error toast; handle in UI if needed
   }
 };
 
 // Register User
 export const register =
-  ({ firstName, lastName, username, email, password, gender }) =>
+  ({ firstName, lastName, username, email, phone, password, gender }) =>
   async (dispatch) => {
     dispatch({ type: SET_LOADING_AUTH });
-    const body = JSON.stringify({ firstName, lastName, username, email, password, gender });
+    const body = JSON.stringify({
+      firstName,
+      lastName,
+      username,
+      email,
+      phone: phone || undefined,
+      password,
+      gender,
+    });
     try {
       const res = await api.post("/auth/register", body);
       dispatch({
@@ -57,13 +68,13 @@ export const register =
     }
   };
 
-// Login User
+// Login with an email address OR a mobile number.
 export const login =
-  ({ email, password }) =>
+  ({ identifier, password }) =>
   async (dispatch) => {
     dispatch({ type: CLEAR_AUTH_ERROR });
     dispatch({ type: SET_LOADING_AUTH });
-    const body = JSON.stringify({ email, password });
+    const body = JSON.stringify({ identifier, password });
     try {
       const res = await api.post("/auth/login", body);
       dispatch({
@@ -84,11 +95,25 @@ export const login =
     }
   };
 
-// Logout
-export const logout = () => (dispatch) => {
+// Local sign-out (no server call): used when the server already ended the
+// session, e.g. it was revoked from another device or the token expired.
+export const forceLogout = (message) => (dispatch) => {
   dispatch(clearChatOnLogout());
   dispatch({ type: LOGOUT });
-  toast.info("You have been logged out.", {
-    position: "top-right",
-  });
+  if (message) toast.info(message, { position: "top-right" });
+};
+
+// Sign out of this device: the server session is deleted too, so the token
+// stops working everywhere.
+export const logout = () => (dispatch, getState) => {
+  const token = getState().auth.token;
+  dispatch(forceLogout("You have been logged out."));
+  if (token) {
+    // Best effort: the local state is already cleared.
+    api
+      .post("/auth/logout", null, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      .catch(() => {});
+  }
 };

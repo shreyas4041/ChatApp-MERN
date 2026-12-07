@@ -2,82 +2,147 @@
 @tailwind components;
 @tailwind utilities;
 
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+/* ------------------------------------------------------------------------
+   Vynora design tokens. Values are "R G B" triplets so Tailwind can add opacity.
+   Look: airy indigo-tinted canvas, deep midnight rail, crisp white panels,
+   electric indigo accent with high-contrast dark mode.
+   ------------------------------------------------------------------------ */
+:root {
+  --page: 214 218 252;      /* backdrop around the app window */
+  --frame: 18 20 34;        /* midnight indigo window + side rail */
+  --canvas: 248 249 255;    /* chat background */
+  --surface: 255 255 255;   /* panels */
+  --elevated: 238 240 253;  /* bubbles, search fields, hover */
+  --line: 226 229 246;
+  --ink: 20 22 42;
+  --muted: 98 102 134;
+  --faint: 152 156 186;
+  --danger: 225 54 78;
+  --success: 16 163 107;
+  --warn: 217 119 6;
+  --orange: 249 115 82;     /* unread counters */
 
-* { margin: 0; padding: 0; box-sizing: border-box; }
-
-body {
-  font-family: 'Inter', system-ui, -apple-system, sans-serif;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+  --accent: 79 70 229;      /* Vynora electric indigo (#4F46E5) */
+  --on-accent: 255 255 255;
 }
 
-/* Modern Scrollbar */
-::-webkit-scrollbar { width: 6px; }
-::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
-.dark ::-webkit-scrollbar-thumb { background: #475569; }
-::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
-.dark ::-webkit-scrollbar-thumb:hover { background: #64748b; }
+.dark {
+  --page: 17 19 36;
+  --frame: 9 10 20;
+  --canvas: 16 17 28;
+  --surface: 24 25 40;
+  --elevated: 35 37 58;
+  --line: 48 51 78;
+  --ink: 243 244 255;
+  --muted: 160 164 196;
+  --faint: 112 116 148;
+  --danger: 251 113 133;
+  --success: 52 211 153;
+  --warn: 251 191 36;
+  --orange: 251 146 112;
 
-/* Typing animation */
-@keyframes typingDot {
-  0%, 60%, 100% { transform: translateY(0); opacity: 0.4; }
-  30% { transform: translateY(-4px); opacity: 1; }
-}
-.typing-dot { animation: typingDot 1.4s infinite ease-in-out; }
-.typing-dot:nth-child(2) { animation-delay: 0.2s; }
-.typing-dot:nth-child(3) { animation-delay: 0.4s; }
-
-/* Theme transition */
-.theme-transition, .theme-transition * {
-  transition: background-color 0.3s ease, border-color 0.3s ease, color 0.3s ease !important;
+  --accent: 129 140 248;    /* Vynora luminous indigo (#818CF8) */
+  --on-accent: 12 14 28;
 }
 
-/* Message animation */
-@keyframes messageSlideIn {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-.message-enter { animation: messageSlideIn 0.15s ease-out; }
+/* Accent presets (light first, then the dark-mode variant). */
+[data-accent="aurora"] { --accent: 13 148 136; --on-accent: 255 255 255; }
+.dark[data-accent="aurora"] { --accent: 45 212 191; --on-accent: 4 36 33; }
+[data-accent="emerald"] { --accent: 5 150 105; --on-accent: 255 255 255; }
+.dark[data-accent="emerald"] { --accent: 52 211 153; --on-accent: 4 36 27; }
+[data-accent="sky"] { --accent: 2 132 199; --on-accent: 255 255 255; }
+.dark[data-accent="sky"] { --accent: 56 189 248; --on-accent: 4 32 48; }
+[data-accent="rose"] { --accent: 225 29 72; --on-accent: 255 255 255; }
+.dark[data-accent="rose"] { --accent: 251 113 133; --on-accent: 56 8 20; }
+[data-accent="amber"] { --accent: 202 110 4; --on-accent: 255 255 255; }
+.dark[data-accent="amber"] { --accent: 251 191 36; --on-accent: 44 28 0; }
 
-/* Online pulse */
-@keyframes onlinePulse {
-  0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.4); }
-  70% { box-shadow: 0 0 0 6px rgba(16, 185, 129, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
-}
-.online-pulse { animation: onlinePulse 2s infinite; }
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+  }
 
-/* Rich text */
-.ql-editor-content p { margin: 0 !important; }
-.ql-editor-content h1, .ql-editor-content h2, .ql-editor-content h3,
-.ql-editor-content h4, .ql-editor-content h5, .ql-editor-content h6 { margin: 0.5em 0 !important; }
-.ql-editor-content strong { font-weight: bold !important; }
-.ql-editor-content em { font-style: italic !important; }
-.ql-editor-content u { text-decoration: underline !important; }
-.ql-editor-content ol, .ql-editor-content ul { padding-left: 1.5em !important; margin: 0.5em 0 !important; }
-.ql-editor-content pre {
-  white-space: pre-wrap !important; word-wrap: break-word !important;
-  padding: 0.75em; border-radius: 8px; font-family: 'JetBrains Mono', monospace; font-size: 0.85em;
-  background: #1e293b; color: #e2e8f0;
-}
-.ql-editor-content a { color: #818cf8; }
-.ql-editor-content blockquote { border-left: 3px solid #6366f1; padding-left: 1em; font-style: italic; margin: 0.5em 0; }
+  body {
+    @apply bg-canvas font-sans text-ink antialiased;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none;
+  }
 
-/* Slide right */
-@keyframes slideRight {
-  from { transform: translateX(20px); opacity: 0; }
-  to { transform: translateX(0); opacity: 1; }
+  button {
+    @apply cursor-pointer;
+  }
+
+  :focus-visible {
+    @apply outline-none ring-2 ring-accent/60 ring-offset-0;
+  }
+
+  ::selection {
+    background: rgb(var(--accent) / 0.25);
+  }
+
+  /* Keep inputs >= 16px on phones so iOS Safari does not zoom on focus. */
+  @media (max-width: 599.95px) {
+    input,
+    textarea,
+    select {
+      font-size: 16px !important;
+    }
+  }
 }
 
-/* Pulse animation for call */
-@keyframes pulseCall {
-  0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(99, 102, 241, 0.5); }
-  50% { transform: scale(1.05); box-shadow: 0 0 0 15px rgba(99, 102, 241, 0); }
-  100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(99, 102, 241, 0); }
-}
-.pulse-call { animation: pulseCall 2s infinite; }
+@layer components {
+  /* 100vh includes the mobile URL bar; dvh does not. */
+  .app-viewport {
+    height: 100vh;
+    height: 100dvh;
+  }
 
-/* Audio */
-audio::-webkit-media-controls-panel { background-color: transparent; }
+  .scroll-thin {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(var(--faint) / 0.5) transparent;
+  }
+  .scroll-thin::-webkit-scrollbar { width: 8px; height: 8px; }
+  .scroll-thin::-webkit-scrollbar-thumb {
+    background: rgb(var(--faint) / 0.45);
+    border-radius: 8px;
+  }
+  /* Lavender backdrop with soft contour lines. */
+  .app-backdrop {
+    background-color: rgb(var(--page));
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='420' height='420' fill='none' stroke='white' stroke-opacity='0.22' stroke-width='1.2'%3E%3Cpath d='M-20 60C40 20 90 110 160 80S270 0 340 40s60 40 110 20M-20 90C50 55 95 140 170 110S275 35 340 70s60 45 110 22M-20 190c50 30 80-40 150-20s60 90 130 80 70-90 190-60M-20 215c55 30 85-35 150-15s58 90 132 80 72-88 188-58M40 330c0-50 70-60 100-30s90 20 80 60-70 40-110 30-70-20-70-60zM65 332c2-30 45-38 66-18s66 12 60 38-48 26-76 20-52-12-50-40zM300 300c30-40 100-20 90 30s-80 70-100 30-10-40 10-60z'/%3E%3C/svg%3E");
+  }
+  .dark .app-backdrop,
+  .dark.app-backdrop { background-blend-mode: soft-light; }
+
+  .no-scrollbar { scrollbar-width: none; }
+  .no-scrollbar::-webkit-scrollbar { display: none; }
+
+  .safe-top { padding-top: env(safe-area-inset-top); }
+  .safe-bottom { padding-bottom: env(safe-area-inset-bottom); }
+
+  /* Rich-text messages (type "html") */
+  .rich p { margin: 0; }
+  .rich a { text-decoration: underline; }
+}
+
+/* react-toastify, restyled to the tokens */
+.Toastify__toast {
+  border-radius: 16px !important;
+  background: rgb(var(--surface)) !important;
+  color: rgb(var(--ink)) !important;
+  border: 1px solid rgb(var(--line));
+  box-shadow: 0 12px 40px -8px rgb(0 0 0 / 0.28) !important;
+  font-family: inherit !important;
+  font-size: 14px;
+}
+.Toastify__close-button { color: rgb(var(--muted)) !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

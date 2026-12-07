@@ -1,148 +1,86 @@
+import { toast } from "react-toastify";
+import api from "../../api";
 import {
   INITIATE_CALL,
   INCOMING_CALL,
   CALL_ACCEPTED_BY_PEER,
   MY_CALL_ACCEPTED,
-  CALL_REJECTED,
-  CALL_ENDED,
-  SET_LOCAL_STREAM,
-  SET_REMOTE_STREAM,
+  CALL_FINISHED,
   CLEAR_CALL_STATE,
-  SET_CALL_ERROR,
-  SET_PEER_SOCKET_ID,
-  USER_OFFLINE,
-  USER_BUSY,
-  CALL_TIMEOUT,
+  SET_PEER_MEDIA_STATE,
 } from "../types";
+import { isCallActive, peerOfCall, resetCallSignals } from "../../services/callSignaling";
 
-// Action when user clicks "call" button
+// User presses a call button.
 export const initiateCallAction =
   (calleeInfo, callerInfo, callType = "video") =>
   (dispatch, getState) => {
-    const state = getState();
-    if (
-      state.call.isCallInProgress ||
-      state.call.isReceivingCall ||
-      state.call.isMakingCall
-    ) {
-      return; // Do not dispatch if already busy
-    }
-
-    dispatch({
-      type: INITIATE_CALL,
-      payload: { callee: calleeInfo, caller: callerInfo, callType: callType },
-    });
-  };
-
-// Action when socket receives 'incomingCall' event
-export const handleIncomingCall =
-  (payloadFromSocket) => (dispatch, getState) => {
-    const state = getState();
-    // This check is also in socketService, but defensive here
-    if (
-      state.call.isCallInProgress ||
-      state.call.isReceivingCall ||
-      state.call.isMakingCall
-    ) {
-      console.warn("handleIncomingCall: User already busy, ignoring.");
-      // SocketService should have sent 'userBusy' back to caller
+    if (isCallActive(getState().call)) {
+      toast.warning("You're already in a call.");
       return;
     }
-    console.log("Dispatching INCOMING_CALL");
+    if (!calleeInfo?._id) return;
+    resetCallSignals();
     dispatch({
-      type: INCOMING_CALL,
-      payload: payloadFromSocket,
+      type: INITIATE_CALL,
+      payload: { callee: calleeInfo, caller: callerInfo, callType },
     });
   };
 
-// Action when user clicks "accept call"
-export const acceptCallAction =
-  (callerInfo, answerSignal) => (dispatch, getState) => {
-    console.log("Dispatching MY_CALL_ACCEPTED (User clicked Accept)");
-    dispatch({ type: MY_CALL_ACCEPTED }); // Signal user action
+// Socket: someone is calling us.
+export const handleIncomingCall = (payload) => (dispatch, getState) => {
+  if (isCallActive(getState().call)) return;
+  resetCallSignals(); // anything buffered belongs to an older call
+  dispatch({ type: INCOMING_CALL, payload });
+};
+
+export const acceptCallAction = () => ({ type: MY_CALL_ACCEPTED });
+
+export const handleCallAccepted = (payload) => ({
+  type: CALL_ACCEPTED_BY_PEER,
+  payload,
+});
+
+/**
+ * Ends the current call in the UI.
+ *   info: { type, message, silent? }  silent = close without an end card
+ */
+export const finishCall =
+  (info = { type: "ended", message: "Call ended" }) =>
+  (dispatch, getState) => {
+    const { call, auth } = getState();
+    if (!isCallActive(call)) return;
+    resetCallSignals();
+    dispatch({
+      type: CALL_FINISHED,
+      payload: {
+        ...info,
+        peer: peerOfCall(call, auth.user?._id),
+        callType: call.callType,
+      },
+    });
   };
 
-// Action when socket receives 'callAccepted' event (peer accepted our call)
-export const handleCallAccepted = (payloadFromSocket) => (dispatch) => {
-  dispatch({
-    type: CALL_ACCEPTED_BY_PEER,
-    payload: payloadFromSocket,
-  });
-};
+export const setCallErrorAction = (message) =>
+  finishCall({ type: "error", message: message?.message || message });
 
-export const handleCallRejected = (dataFromSocket) => (dispatch) => {
-  console.log("Dispatching CALL_REJECTED");
-  // Dispatch clear state action and potentially show a toast
-  dispatch({ type: CALL_REJECTED, payload: dataFromSocket }); // Can use payload for display
-  dispatch(clearCallStateAction()); // Ensure cleanup
-};
-
-// Action when user clicks "reject call" or peer rejects
-export const rejectCallAction = (peerInfo) => (dispatch) => {
-  dispatch({ type: CALL_REJECTED, payload: { peer: peerInfo } });
-};
-
-// Action when user clicks "end call" or socket receives "callEnded"
-export const handleCallEndedSignal = (payloadFromSocket) => (dispatch) => {
-  dispatch({ type: CALL_ENDED, payload: payloadFromSocket }); // Can use payload for display
-  dispatch(clearCallStateAction()); // Ensure cleanup
-};
-
-// New Action: Recipient was offline
-export const handleUserOffline = (dataFromSocket) => (dispatch) => {
-  console.log("Dispatching USER_OFFLINE");
-  dispatch({ type: USER_OFFLINE, payload: dataFromSocket });
-  dispatch(clearCallStateAction()); // Ensure cleanup
-};
-
-// New Action: Recipient was busy
-export const handleUserBusy = (dataFromSocket) => (dispatch) => {
-  console.log("Dispatching USER_BUSY");
-  dispatch({ type: USER_BUSY, payload: dataFromSocket });
-  dispatch(clearCallStateAction()); // Ensure cleanup
-};
-
-// New Action: Call timed out (no answer)
-export const handleCallTimeout = (dataFromSocket) => (dispatch) => {
-  console.log("Dispatching CALL_TIMEOUT");
-  dispatch({ type: CALL_TIMEOUT, payload: dataFromSocket });
-  dispatch(clearCallStateAction()); // Ensure cleanup
-};
-
-export const setLocalStreamAction = (stream) => ({
-  type: SET_LOCAL_STREAM,
-  payload: stream,
-});
-
-export const setRemoteStreamAction = (stream) => ({
-  type: SET_REMOTE_STREAM,
-  payload: stream,
-});
-
-export const clearCallStateAction = () => (dispatch, getState) => {
-  const { call } = getState();
-  if (call.localStream) {
-    call.localStream.getTracks().forEach((track) => track.stop());
-  }
-  if (call.remoteStream) {
-    call.remoteStream.getTracks().forEach((track) => track.stop());
-  }
+export const clearCallStateAction = () => (dispatch) => {
+  resetCallSignals();
   dispatch({ type: CLEAR_CALL_STATE });
-  if (typeof window !== "undefined" && window.queuedIceCandidates) {
-    // Access queue via window if using that pattern
-    console.log("Clearing queued ICE candidates.");
-    window.queuedIceCandidates = []; // Clear the queue
+};
+
+export const setPeerMediaState = (media) => ({
+  type: SET_PEER_MEDIA_STATE,
+  payload: media,
+});
+
+// STUN/TURN servers come from the backend so TURN can be configured there.
+const FALLBACK_ICE = [{ urls: "stun:stun.l.google.com:19302" }];
+export const fetchIceServers = () => async () => {
+  try {
+    const res = await api.get("/calls/ice-servers");
+    return res.data.iceServers?.length ? res.data.iceServers : FALLBACK_ICE;
+  } catch (e) {
+    return FALLBACK_ICE;
   }
 };
-
-export const setCallErrorAction = (errorMessage) => (dispatch) => {
-  dispatch({
-    type: SET_CALL_ERROR,
-    payload: errorMessage,
-  });
-};
-
-export const setPeerSocketIdAction = (socketId) => ({
-  type: SET_PEER_SOCKET_ID,
-  payload: socketId,
-});

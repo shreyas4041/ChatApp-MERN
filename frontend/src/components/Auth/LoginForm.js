@@ -1,98 +1,86 @@
 import React, { useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
+import { AtSign, Eye, EyeOff, Lock, Smartphone } from "lucide-react";
 import { login } from "../../redux/actions/authActions";
-import {
-  TextField,
-  Button,
-  Box,
-  Typography,
-  CircularProgress,
-  useTheme,
-} from "@mui/material";
+import { Alert, Button, IconButton, Input } from "../ui";
 
-const LoginForm = () => {
+const LoginForm = ({ onForgotPassword }) => {
   const dispatch = useDispatch();
-  const theme = useTheme();
-
   const { loading, error } = useSelector((state) => state.auth);
 
-  const [formData, setFormData] = useState({ email: "", password: "" });
+  const [identifier, setIdentifier] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
 
-  const { email, password } = formData;
-
-  const onChange = (e) =>
-    setFormData({ ...formData, [e.target.name]: e.target.value });
+  // The icon follows what is being typed: a number or an email.
+  const looksLikePhone = /^\+?[\d\s().-]+$/.test(identifier.trim());
 
   const onSubmit = (e) => {
     e.preventDefault();
-    dispatch(login({ email, password }));
-  };
-
-  const hasBackendError = (fieldName) => {
-    return (
-      error &&
-      typeof error === "string" &&
-      error.toLowerCase().includes(fieldName.toLowerCase())
-    );
+    dispatch(login({ identifier: identifier.trim(), password }));
   };
 
   return (
-    <Box component="form" onSubmit={onSubmit} noValidate sx={{ width: "100%" }}>
-      <TextField
-        margin="normal"
-        required
-        fullWidth
-        id="email"
-        label="Email Address"
-        name="email"
-        autoComplete="email"
+    <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
+      {error && typeof error === "string" && <Alert>{error}</Alert>}
+
+      <Input
+        label="Email or mobile number"
+        name="identifier"
         autoFocus
-        value={email}
-        onChange={onChange}
-        error={!!hasBackendError("email")}
-        helperText={hasBackendError("email") ? error : null}
-        variant="outlined"
-        size="small"
-        sx={{ mb: 2 }}
-      />
-      <TextField
-        margin="normal"
         required
-        fullWidth
-        name="password"
-        label="Password"
-        type="password"
-        id="password"
-        autoComplete="current-password"
-        value={password}
-        onChange={onChange}
-        error={!!hasBackendError("password")}
-        helperText={hasBackendError("password") ? error : null}
-        variant="outlined"
-        size="small"
-        sx={{ mb: 2 }}
+        autoComplete="username"
+        autoCapitalize="none"
+        placeholder="you@example.com or +919876543210"
+        startIcon={looksLikePhone ? <Smartphone size={17} /> : <AtSign size={17} />}
+        value={identifier}
+        onChange={(e) => setIdentifier(e.target.value)}
       />
-      {error &&
-        typeof error === "string" &&
-        !(hasBackendError("email") || hasBackendError("password")) && (
-          <Typography color="error" variant="body2" sx={{ mt: 1 }}>
-            {error}
-          </Typography>
-        )}
+
+      <Input
+        label="Password"
+        name="password"
+        required
+        type={showPassword ? "text" : "password"}
+        autoComplete="current-password"
+        placeholder="Your password"
+        startIcon={<Lock size={17} />}
+        value={password}
+        onChange={(e) => setPassword(e.target.value)}
+        endAdornment={
+          <IconButton
+            size="sm"
+            label={showPassword ? "Hide password" : "Show password"}
+            onClick={() => setShowPassword((v) => !v)}
+          >
+            {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+          </IconButton>
+        }
+      />
+
+      {onForgotPassword && (
+        <div className="-mt-1 flex justify-end">
+          <button
+            type="button"
+            onClick={onForgotPassword}
+            className="text-xs font-semibold text-accent hover:underline"
+          >
+            Forgot password?
+          </button>
+        </div>
+      )}
+
       <Button
         type="submit"
+        size="lg"
         fullWidth
-        variant="contained"
-        color="primary"
-        sx={{ mt: 2, mb: 1 }}
-        disabled={loading}
-        startIcon={
-          loading ? <CircularProgress size={20} color="inherit" /> : null
-        }
+        loading={loading}
+        disabled={!identifier.trim() || !password}
+        className="mt-1"
       >
-        Sign In
+        Log in
       </Button>
-    </Box>
+    </form>
   );
 };
 

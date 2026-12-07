@@ -1,89 +1,69 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import {
-  List,
-  ListItem,
-  ListItemAvatar,
-  Avatar,
-  ListItemText,
-  Typography,
-  Box,
-  Badge,
-  Button,
-  TextField,
-  InputAdornment,
-  Skeleton,
-} from "@mui/material";
-import GroupIcon from "@mui/icons-material/Group";
-import SearchIcon from "@mui/icons-material/Search";
-import { alpha, styled, useTheme } from "@mui/material/styles";
-import getAvatarUrl from "../../utils/avatarUtils";
-import { markConversationAsRead } from "../../redux/actions/chatActions";
-import GroupAddIcon from "@mui/icons-material/GroupAdd";
-import MoreVertIcon from "@mui/icons-material/MoreVert";
-import DeleteIcon from "@mui/icons-material/Delete";
-import { IconButton, Menu, MenuItem } from "@mui/material";
-import { deleteConversation } from "../../redux/actions/chatActions";
+  Archive,
+  ArchiveRestore,
+  Bell,
+  BellOff,
+  Folder,
+  MessageSquare,
+  MoreVertical,
+  Pin,
+  PinOff,
+  Search,
+  Trash2,
+  UserPlus,
+  Users,
+} from "lucide-react";
+import api from "../../api";
+import { Avatar, Button, Chip, CountBadge, IconButton, Input, Menu, MenuDivider, MenuItem, Modal, Skeleton, cn } from "../ui";
+import {
+  archiveConversation,
+  deleteConversation,
+  fetchConversations,
+  getMessagesAround,
+  markConversationAsRead,
+  muteConversation,
+  pinConversation,
+  setActiveConversation,
+  updateConversationCategory,
+} from "../../redux/actions/chatActions";
+import { loadLocalDraft } from "../../utils/drafts";
+import { useTranslation } from "../../i18n";
+import { APP_NAME } from "../../config/appConfig";
 
-const ConversationSkeleton = () => (
-  <ListItem
-    sx={{
-      py: 1.5,
-      px: 2,
-      borderBottom: (theme) => `1px solid ${theme.palette.divider}`,
-    }}
-  >
-    <ListItemAvatar sx={{ minWidth: 52 }}>
-      <Skeleton variant="circular" width={44} height={44} />
-    </ListItemAvatar>
-    <ListItemText
-      primary={<Skeleton variant="text" width="60%" />}
-      secondary={<Skeleton variant="text" width="40%" />}
-    />
-  </ListItem>
-);
+const FILTERS = [
+  { key: "all", labelKey: "chat.all", category: null, archived: false },
+  { key: "work", labelKey: "chat.work", category: "work", archived: false },
+  { key: "news", labelKey: "chat.news", category: "news", archived: false },
+  { key: "friends", labelKey: "chat.friends", category: "friends", archived: false },
+  { key: "archived", labelKey: "chat.archived", category: null, archived: true },
+];
 
-const StyledBadge = styled(Badge)(({ theme, statusindicator }) => {
-  const isBusy = statusindicator === "busy";
-  const isOnline = statusindicator === "online";
+const CATEGORY_LABELS = { personal: "Personal", work: "Work", news: "News", friends: "Friends" };
 
-  return {
-    "& .MuiBadge-badge": {
-      width: 12,
-      height: 12,
-      borderRadius: "50%",
-      boxShadow: `0 0 0 2px ${theme.palette.background.paper}`,
-      backgroundColor: isBusy
-        ? theme.palette.error.main
-        : isOnline
-          ? theme.palette.success.main
-          : "transparent",
-      color: isBusy ? theme.palette.error.main : theme.palette.success.main,
-      display: isBusy || isOnline ? "block" : "none",
-      "&::after": {
-        position: "absolute",
-        top: 0,
-        left: 0,
-        width: "100%",
-        height: "100%",
-        borderRadius: "50%",
-        animation:
-          isBusy || isOnline ? "ripple 1.2s infinite ease-in-out" : "none",
-        border: "1px solid currentColor",
-        content: '""',
-      },
-    },
-    "@keyframes ripple": {
-      "0%": { transform: "scale(.8)", opacity: 1 },
-      "100%": { transform: "scale(2.4)", opacity: 0 },
-    },
-  };
-});
+const getOtherMember = (conversation, currentUser) =>
+  conversation?.members?.find((m) => m._id !== currentUser?._id) || null;
 
-const getOtherMember = (conversation, currentUser) => {
-  if (!conversation?.members || !currentUser) return null;
-  return conversation.members.find((member) => member._id !== currentUser._id);
+const formatTimestamp = (timestamp) => {
+  if (!timestamp) return "";
+  const date = new Date(timestamp);
+  const now = new Date();
+  if (date.toDateString() === now.toDateString()) {
+    return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  }
+  return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 };
+
+const RowSkeleton = () => (
+  <div className="flex items-center gap-3 px-4 py-3">
+    <Skeleton className="h-12 w-12 rounded-full" />
+    <div className="flex-1 space-y-2">
+      <Skeleton className="h-3.5 w-1/2" />
+      <Skeleton className="h-3 w-4/5" />
+    </div>
+  </div>
+);
 
 const ConversationList = ({
   conversations,
@@ -93,412 +73,365 @@ const ConversationList = ({
   onOpenCreateGroupModal,
 }) => {
   const dispatch = useDispatch();
-  const theme = useTheme();
-  const { users: allUsersOnlineStatus } = useSelector((state) => state.users);
-  const { isCallInProgress, isReceivingCall, isMakingCall, caller, callee } =
-    useSelector((state) => state.call);
-  const { loadingConversations, unreadCounts } = useSelector(
-    (state) => state.chat,
-  );
+  const currentUserId = useSelector((state) => state.auth.user?._id);
+  const { t } = useTranslation();
+  const { loadingConversations, unreadCounts, listFilter } = useSelector((state) => state.chat);
+  const liveUsers = useSelector((state) => state.users.users);
+  const call = useSelector((state) => state.call);
+
   const [searchTerm, setSearchTerm] = useState("");
-  const [anchorEl, setAnchorEl] = useState(null);
-  const [selectedConversationId, setSelectedConversationId] = useState(null);
-  const unreadBg = alpha(
-    theme.palette.primary.main,
-    theme.palette.mode === "dark" ? 0.2 : 0.1,
-  );
-  const unreadHoverBg = alpha(
-    theme.palette.primary.main,
-    theme.palette.mode === "dark" ? 0.28 : 0.16,
-  );
-  const selectedBg = alpha(
-    theme.palette.primary.main,
-    theme.palette.mode === "dark" ? 0.24 : 0.12,
-  );
+  const [globalResults, setGlobalResults] = useState([]);
+  const [searchingMessages, setSearchingMessages] = useState(false);
+  const [menu, setMenu] = useState({ anchor: null, id: null });
+  const [deleteTarget, setDeleteTarget] = useState(null);
 
-  const handleConversationSelect = (conv) => {
-    onConversationSelect(conv);
-    if (unreadCounts[conv._id] > 0) {
-      dispatch(markConversationAsRead(conv._id));
+  const activeFilter = listFilter.archived ? "archived" : listFilter.category || "all";
+  const menuConversation = conversations.find((c) => c._id === menu.id);
+  const closeMenu = () => setMenu({ anchor: null, id: null });
+
+  useEffect(() => {
+    const q = searchTerm.trim();
+    if (q.length < 2) {
+      setGlobalResults([]);
+      setSearchingMessages(false);
+      return;
+    }
+    setSearchingMessages(true);
+    const timer = setTimeout(() => {
+      api
+        .get(`/messages/search?q=${encodeURIComponent(q)}`)
+        .then(({ data }) => setGlobalResults(data || []))
+        .catch(() => setGlobalResults([]))
+        .finally(() => setSearchingMessages(false));
+    }, 280);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
+
+  const changeFilter = (filter) => {
+    setSearchTerm("");
+    dispatch(fetchConversations(filter.category, filter.archived));
+  };
+
+  const select = (conversation) => {
+    onConversationSelect(conversation);
+    if (unreadCounts[conversation._id] > 0) {
+      dispatch(markConversationAsRead(conversation._id));
     }
   };
 
-  const handleMenuOpen = (event, conversationId) => {
-    setAnchorEl(event.currentTarget);
-    setSelectedConversationId(conversationId);
+  const openMessageMatch = (msg) => {
+    const conv = conversations.find((c) => c._id === (msg.conversation?._id || msg.conversation));
+    if (!conv) return;
+    dispatch(setActiveConversation(conv));
+    setTimeout(() => {
+      dispatch(getMessagesAround(conv._id, msg._id));
+    }, 30);
   };
 
-  const handleMenuClose = () => {
-    setAnchorEl(null);
-    setSelectedConversationId(null);
-  };
-
-  const handleDeleteConversation = () => {
-    if (selectedConversationId) {
-      dispatch(deleteConversation(selectedConversationId));
+  const display = (conversation) => {
+    if (conversation.isGroupChat) {
+      return { name: conversation.name || "New group", avatar: conversation.groupAvatar, presence: "offline" };
     }
-    handleMenuClose();
+    const other = getOtherMember(conversation, currentUser);
+    const live = liveUsers.find((u) => u._id === other?._id);
+    const online = live ? live.online : other?.online;
+    const peerInCall =
+      (call.isCallInProgress || call.isReceivingCall || call.isMakingCall) &&
+      [call.caller?._id, call.callee?._id].includes(other?._id);
+    return {
+      name: other?.username || "Unknown user",
+      avatar: other?.avatar,
+      presence: peerInCall ? "busy" : online ? "online" : "offline",
+    };
   };
 
-  const getDisplayData = React.useCallback(
-    (conv) => {
-      let name = "Unknown Chat";
-      let avatarSrc = null;
-      let isOnline = false;
-      let statusIndicator = "offline";
-
-      if (conv.isGroupChat) {
-        name = conv.name || "New Group";
-        avatarSrc = conv.groupAvatar || null;
-      } else {
-        const otherMember = getOtherMember(conv, currentUser);
-
-        if (otherMember) {
-          name = otherMember.username || "Unknown User";
-          avatarSrc = getAvatarUrl(otherMember.avatar);
-          const userOnlineInfo = allUsersOnlineStatus.find(
-            (u) => u._id === otherMember._id,
-          );
-          isOnline = userOnlineInfo
-            ? userOnlineInfo.online || false
-            : otherMember.online || false;
-
-          const callPeerId =
-            caller?._id === currentUser?._id ? callee?._id : caller?._id;
-          const isBusy =
-            (isCallInProgress || isReceivingCall || isMakingCall) &&
-            callPeerId === otherMember._id;
-
-          statusIndicator = isBusy ? "busy" : isOnline ? "online" : "offline";
-        }
-      }
-      const finalAvatarSrc = avatarSrc || null;
-
-      return { name, finalAvatarSrc, isOnline, statusIndicator };
-    },
-    [
-      allUsersOnlineStatus,
-      currentUser,
-      caller,
-      callee,
-      isCallInProgress,
-      isReceivingCall,
-      isMakingCall,
-    ],
-  );
-
-  const filteredConversations = useMemo(() => {
-    if (!searchTerm) {
-      return conversations;
-    }
-    const lowerCaseSearchTerm = searchTerm.toLowerCase();
-
-    return (conversations || []).filter((conv) => {
-      if (conv.isGroupChat) {
-        return conv.name?.toLowerCase().includes(lowerCaseSearchTerm);
-      } else {
-        const otherMember = getOtherMember(conv, currentUser);
-        return otherMember?.username
-          ?.toLowerCase()
-          .includes(lowerCaseSearchTerm);
-      }
+  const filtered = useMemo(() => {
+    const term = searchTerm.trim().toLowerCase();
+    if (!term) return conversations;
+    return conversations.filter((conversation) => {
+      const name = conversation.isGroupChat
+        ? conversation.name
+        : getOtherMember(conversation, currentUser)?.username;
+      return name?.toLowerCase().includes(term);
     });
-  }, [conversations, searchTerm, currentUser, getOtherMember]);
+  }, [conversations, searchTerm, currentUser]);
 
-  const formatTimestamp = (timestamp) => {
-    const date = new Date(timestamp);
-    const today = new Date();
-    if (
-      date.getDate() === today.getDate() &&
-      date.getMonth() === today.getMonth() &&
-      date.getFullYear() === today.getFullYear()
-    ) {
-      return date.toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit",
-      });
+  const previewText = (conversation) => {
+    const localDraft = loadLocalDraft(currentUser?._id, conversation._id).text;
+    const draft = (localDraft || conversation.draft || "").trim();
+    if (draft && conversation._id !== activeConversationId) {
+      return { isDraft: true, text: draft };
     }
-    return date.toLocaleDateString("en-US", {
-      month: "short",
-      day: "numeric",
-    });
+
+    const last = conversation.lastMessage;
+    if (!last) return { isDraft: false, text: conversation.isGroupChat ? "Group created" : "Say hello 👋" };
+    const senderId = last.sender?._id || last.sender;
+    const mine = senderId === currentUser?._id;
+    const who = mine
+      ? "You: "
+      : conversation.isGroupChat && last.sender?.username
+        ? `${last.sender.username}: `
+        : "";
+    const body =
+      last.type && last.type !== "text" && last.type !== "html"
+        ? {
+            image: "📷 Photo",
+            video: "🎬 Video",
+            audio: /^voice-message/.test(last.fileName || "") ? "🎤 Voice message" : "🎵 Audio",
+            gif: "🎞️ GIF",
+            sticker: "✨ Sticker",
+            poll: `📊 ${last.poll?.question || "Poll"}`,
+            location: `📍 ${last.location?.label || "Location"}`,
+            contact: `👤 ${last.sharedContact?.username || "Contact"}`,
+          }[last.type] || "📎 File"
+        : last.content || "Sent an attachment";
+    return { isDraft: false, text: who + body };
   };
 
   return (
-    <Box
-      sx={{
-        height: "100%",
-        display: "flex",
-        flexDirection: "column",
-        bgcolor: "background.paper",
-      }}
-    >
-      <Box
-        sx={{
-          p: 2.5,
-          borderBottom: (theme) => `1px solid ${theme.palette.divider}`,
-          background: theme.palette.mode === "dark"
-            ? "linear-gradient(180deg, #1E293B 0%, #0F172A 100%)"
-            : "linear-gradient(180deg, #FFFFFF 0%, #F8FAFC 100%)",
-        }}
-      >
-        <Typography variant="h6" sx={{ fontWeight: 700, mb: 0.5, letterSpacing: "-0.01em" }}>
-          Chats
-        </Typography>
-        <TextField
-          fullWidth
-          variant="outlined"
-          placeholder="Search conversations..."
-          value={searchTerm}
-          onChange={(e) => setSearchTerm(e.target.value)}
-          size="small"
-          sx={{ mt: 1.5 }}
-          InputProps={{
-            startAdornment: (
-              <InputAdornment position="start">
-                <SearchIcon sx={{ fontSize: 20, color: "text.secondary" }} />
-              </InputAdornment>
-            ),
-          }}
-        />
-        <Button
-          variant="contained"
-          startIcon={<GroupAddIcon />}
-          onClick={onOpenCreateGroupModal}
-          sx={{ mt: 2, width: "100%", py: 1, fontWeight: 600 }}
-        >
-          Create Group
-        </Button>
-      </Box>
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="safe-top px-3 pb-2 pt-3">
+        <div className="mb-2 flex items-center justify-between gap-2 md:hidden">
+          <h1 className="text-xl font-semibold tracking-tight text-ink">{APP_NAME}</h1>
+        </div>
+        <div className="flex items-center gap-2">
+          <Input
+            placeholder={t("chat.searchPlaceholder")}
+            aria-label="Search chats and messages"
+            startIcon={<Search size={17} />}
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            wrapperClassName="flex-1"
+            className="!h-10 !border-transparent !bg-elevated text-sm"
+          />
+          <IconButton label="New group" tone="accent" onClick={onOpenCreateGroupModal}>
+            <UserPlus size={19} />
+          </IconButton>
+        </div>
 
-      <Box sx={{ flexGrow: 1, overflowY: "auto", p: 0 }}>
-        {loadingConversations &&
-        (!conversations || conversations.length === 0) ? (
-          // Show skeleton while loading conversations
-          <List sx={{ width: "100%", bgcolor: "background.paper", p: 0 }}>
-            {[...Array(5)].map((_, index) => (
-              <ConversationSkeleton key={index} />
-            ))}
-          </List>
-        ) : filteredConversations?.length === 0 ? (
-          <Typography
-            sx={{ p: 2, textAlign: "center", color: "text.secondary" }}
-          >
-            {searchTerm.trim() === ""
-              ? "No conversations yet."
-              : "No conversations found."}
-          </Typography>
+        <div className="no-scrollbar -mx-4 mt-3 flex gap-2 overflow-x-auto px-4">
+          {FILTERS.map((filter) => (
+            <Chip key={filter.key} active={activeFilter === filter.key} onClick={() => changeFilter(filter)}>
+              {t(filter.labelKey)}
+            </Chip>
+          ))}
+        </div>
+      </div>
+
+      <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+        {loadingConversations && conversations.length === 0 ? (
+          [...Array(6)].map((_, i) => <RowSkeleton key={i} />)
+        ) : filtered.length === 0 && globalResults.length === 0 && !searchingMessages ? (
+          <p className="px-6 py-14 text-center text-sm text-muted">
+            {searchTerm.trim()
+              ? "No chats or messages match your search."
+              : activeFilter === "archived"
+                ? "No archived chats."
+                : "No conversations yet. Add a friend from People to start chatting."}
+          </p>
         ) : (
-          <List dense sx={{ width: "100%", bgcolor: "background.paper", p: 0 }}>
-            {(filteredConversations || []).map((conv) => {
-              const { name, finalAvatarSrc, isOnline, statusIndicator } =
-                getDisplayData(conv);
-              const lastMessage = conv.lastMessage;
-              const isActive = conv._id === activeConversationId;
-              const otherMember = getOtherMember(conv, currentUser);
-              const unreadCount = unreadCounts[conv._id] || 0;
+          <>
+            {filtered.map((conversation) => {
+              const { name, avatar, presence } = display(conversation);
+              const unread = unreadCounts[conversation._id] || 0;
+              const isActive = conversation._id === activeConversationId;
+              const last = conversation.lastMessage;
+              const preview = previewText(conversation);
+
               return (
-                <ListItem
-                  button
-                  key={conv._id}
-                  onClick={() => handleConversationSelect(conv)}
-                  selected={isActive}
-                  sx={{
-                    py: 2,
-                    px: 2.5,
-                    bgcolor: isActive
-                      ? selectedBg
-                      : unreadCount > 0
-                        ? unreadBg
-                        : "transparent",
-                    "&:hover": {
-                      bgcolor: isActive
-                        ? selectedBg
-                        : unreadCount > 0
-                          ? unreadHoverBg
-                          : "action.hover",
-                    },
-                    borderBottom: (theme) =>
-                      `1px solid ${theme.palette.divider}`,
-                    transition: "all 0.2s ease",
-                    borderRadius: 0,
-                    mx: 0,
-                  }}
+                <div
+                  key={conversation._id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => select(conversation)}
+                  onKeyDown={(e) => e.key === "Enter" && select(conversation)}
+                  className={cn(
+                    "group mb-0.5 flex cursor-pointer items-center gap-3 rounded-2xl px-2.5 py-2.5 transition",
+                    isActive ? "bg-elevated" : "hover:bg-elevated/60",
+                  )}
                 >
-                  <Box
-                    sx={{ flexGrow: 1, display: "flex", alignItems: "center" }}
-                  >
-                    <ListItemAvatar sx={{ minWidth: 56 }}>
-                      {conv.isGroupChat ? (
-                        <Badge
-                          badgeContent={unreadCount}
-                          color="primary"
-                          overlap="circular"
-                          invisible={unreadCount === 0}
-                          anchorOrigin={{ vertical: "top", horizontal: "left" }}
-                          sx={{
-                            "& .MuiBadge-badge": {
-                              fontWeight: 700,
-                              minWidth: 20,
-                              height: 20,
-                              fontSize: "0.7rem",
-                              boxShadow: `0 0 0 2px ${theme.palette.background.paper}`,
-                            },
-                          }}
-                        >
-                          <Avatar
-                            alt={name}
-                            src={finalAvatarSrc}
-                            sx={{ 
-                              width: 44, 
-                              height: 44,
-                              bgcolor: "primary.main",
-                            }}
-                          >
-                            <GroupIcon />
-                          </Avatar>
-                        </Badge>
-                      ) : (
-                        <Badge
-                          badgeContent={unreadCount}
-                          color="primary"
-                          overlap="circular"
-                          invisible={unreadCount === 0}
-                          anchorOrigin={{ vertical: "top", horizontal: "left" }}
-                          sx={{
-                            "& .MuiBadge-badge": {
-                              fontWeight: 700,
-                              minWidth: 20,
-                              height: 20,
-                              fontSize: "0.7rem",
-                              boxShadow: `0 0 0 2px ${theme.palette.background.paper}`,
-                            },
-                          }}
-                        >
-                          <StyledBadge
-                            overlap="circular"
-                            anchorOrigin={{
-                              vertical: "bottom",
-                              horizontal: "right",
-                            }}
-                            variant="dot"
-                            statusindicator={statusIndicator}
-                          >
-                            <Avatar
-                              alt={otherMember?.username || name}
-                              src={finalAvatarSrc}
-                              sx={{ 
-                                width: 44, 
-                                height: 44,
-                              }}
-                            />
-                          </StyledBadge>
-                        </Badge>
+                  {conversation.isGroupChat ? (
+                    <Avatar src={avatar} name={name} size={46} icon={<Users size={21} />} />
+                  ) : (
+                    <Avatar src={avatar} name={name} size={46} presence={presence} />
+                  )}
+
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <p className="flex-1 truncate text-sm font-semibold text-ink">{name}</p>
+                      {conversation.isMuted && (
+                        <BellOff size={12} className="shrink-0 text-faint" title="Muted" />
                       )}
-                    </ListItemAvatar>
-                    <ListItemText
-                      primary={
-                        <Typography
-                          variant="subtitle1"
-                          noWrap
-                          sx={{ 
-                            fontWeight: isActive ? 600 : 500,
-                            fontSize: "0.9375rem",
-                          }}
-                        >
-                          {name}
-                        </Typography>
-                      }
-                      secondary={
-                        <Box
-                          sx={{
-                            display: "flex",
-                            justifyContent: "space-between",
-                            alignItems: "center",
-                            width: "100%",
-                            mt: 0.25,
-                          }}
-                        >
-                          <Typography
-                            variant="body2"
-                            color="text.secondary"
-                            noWrap
-                            sx={{
-                              flexGrow: 1,
-                              mr: 1,
-                              fontWeight:
-                                unreadCount > 0 && !isActive ? 600 : 400,
-                              fontSize: "0.8125rem",
-                              color:
-                                unreadCount > 0 && !isActive
-                                  ? "text.primary"
-                                  : "text.secondary",
-                            }}
-                          >
-                            {lastMessage
-                              ? `${
-                                  lastMessage.sender?.username ===
-                                  currentUser.username
-                                    ? "You: "
-                                    : (lastMessage.sender?.username || "") +
-                                      ": "
-                                }${lastMessage.content || "Sent an attachment"}`
-                              : conv.isGroupChat
-                                ? "Group created"
-                                : "Chat started"}
-                          </Typography>
-                          {lastMessage && (
-                            <Typography
-                              variant="caption"
-                              color="text.secondary"
-                              sx={{
-                                flexShrink: 0,
-                                fontSize: "0.6875rem",
-                                fontWeight: 500,
-                                color:
-                                  unreadCount > 0 && !isActive
-                                    ? "primary.main"
-                                    : "text.secondary",
-                              }}
-                            >
-                              {formatTimestamp(
-                                lastMessage.timestamp || lastMessage.createdAt,
-                              )}
-                            </Typography>
-                          )}
-                        </Box>
-                      }
-                      secondaryTypographyProps={{ component: "div" }}
-                    />
-                  </Box>
+                      {last && (
+                        <span className="shrink-0 text-[11px] text-faint">
+                          {formatTimestamp(last.timestamp || last.createdAt)}
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-0.5 flex items-center gap-2">
+                      <p className={cn("flex-1 truncate text-xs", unread ? "font-medium text-accent" : "text-muted")}>
+                        {preview.isDraft ? (
+                          <>
+                            <span className="font-semibold text-orange">Draft: </span>
+                            {preview.text}
+                          </>
+                        ) : (
+                          preview.text
+                        )}
+                      </p>
+                      {unread > 0 && !isActive && (
+                        <CountBadge count={unread} tone={conversation.isMuted ? "accent" : "orange"} />
+                      )}
+                      {conversation.isPinned && (
+                        <Pin size={13} className="shrink-0 rotate-45 fill-accent text-accent" />
+                      )}
+                    </div>
+                  </div>
+
                   <IconButton
+                    size="sm"
+                    label="Conversation options"
                     onClick={(e) => {
                       e.stopPropagation();
-                      handleMenuOpen(e, conv._id);
+                      setMenu({ anchor: e.currentTarget, id: conversation._id });
                     }}
-                    aria-label="Conversation options"
-                    sx={{ ml: 1, p: 1, color: "text.secondary" }}
+                    className="!w-6 md:hidden md:group-hover:inline-flex md:focus-visible:inline-flex"
                   >
-                    <MoreVertIcon />
+                    <MoreVertical size={16} />
                   </IconButton>
-                </ListItem>
+                </div>
               );
             })}
-          </List>
-        )}
-      </Box>
 
-      <Menu
-        anchorEl={anchorEl}
-        open={Boolean(anchorEl)}
-        onClose={handleMenuClose}
-      >
-        <MenuItem onClick={handleDeleteConversation}>
-          <DeleteIcon sx={{ mr: 1 }} fontSize="small" />
-          Delete Conversation
+            {searchTerm.trim().length >= 2 && (
+              <div className="mt-3 border-t border-line pt-3">
+                <p className="px-2 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted">
+                  Messages {searchingMessages ? "(searching…)" : `(${globalResults.length})`}
+                </p>
+                {globalResults.map((msg) => (
+                  <button
+                    key={msg._id}
+                    type="button"
+                    onClick={() => openMessageMatch(msg)}
+                    className="flex w-full items-start gap-2.5 rounded-2xl px-2.5 py-2 text-left transition hover:bg-elevated/60"
+                  >
+                    <MessageSquare size={15} className="mt-0.5 shrink-0 text-accent" />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-xs font-semibold text-ink">
+                        {msg.conversation?.name || msg.sender?.username}
+                      </p>
+                      <p className="truncate text-xs text-muted">
+                        @{msg.sender?.username}: {msg.content || msg.fileName}
+                      </p>
+                    </div>
+                    <span className="shrink-0 text-[10px] text-faint">
+                      {formatTimestamp(msg.timestamp || msg.createdAt)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      <Menu open={Boolean(menu.anchor)} anchorEl={menu.anchor} onClose={closeMenu} placement="bottom-end">
+        <MenuItem
+          icon={menuConversation?.isPinned ? <PinOff size={17} /> : <Pin size={17} />}
+          onClick={() => dispatch(pinConversation(menu.id))}
+        >
+          {menuConversation?.isPinned ? "Unpin" : "Pin to top"}
+        </MenuItem>
+        {menuConversation?.isMuted ? (
+          <MenuItem icon={<Bell size={17} />} onClick={() => dispatch(muteConversation(menu.id, false))}>
+            Unmute notifications
+          </MenuItem>
+        ) : (
+          <>
+            <MenuItem icon={<BellOff size={17} />} onClick={() => dispatch(muteConversation(menu.id, true, 60))}>
+              Mute for 1 hour
+            </MenuItem>
+            <MenuItem icon={<BellOff size={17} />} onClick={() => dispatch(muteConversation(menu.id, true, 480))}>
+              Mute for 8 hours
+            </MenuItem>
+            <MenuItem icon={<BellOff size={17} />} onClick={() => dispatch(muteConversation(menu.id, true, null))}>
+              Mute always
+            </MenuItem>
+          </>
+        )}
+        <MenuItem
+          icon={menuConversation?.isArchived ? <ArchiveRestore size={17} /> : <Archive size={17} />}
+          onClick={() => dispatch(archiveConversation(menu.id))}
+        >
+          {menuConversation?.isArchived ? "Unarchive" : "Archive"}
+        </MenuItem>
+        <MenuDivider />
+        {Object.entries(CATEGORY_LABELS).map(([key, label]) => (
+          <MenuItem
+            key={key}
+            icon={<Folder size={17} />}
+            selected={(menuConversation?.category || "personal") === key}
+            onClick={() => dispatch(updateConversationCategory(menu.id, key))}
+          >
+            Move to {label}
+          </MenuItem>
+        ))}
+        <MenuDivider />
+        <MenuItem
+          icon={<Trash2 size={17} />}
+          danger
+          onClick={() => {
+            if (menuConversation) setDeleteTarget(menuConversation);
+          }}
+        >
+          Delete conversation
         </MenuItem>
       </Menu>
-    </Box>
+
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        title="Delete conversation?"
+        size="sm"
+        mobileFull={false}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setDeleteTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => {
+                const targetId = deleteTarget._id;
+                setDeleteTarget(null);
+                dispatch(deleteConversation(targetId, "me"));
+              }}
+            >
+              Delete for me
+            </Button>
+            {(!deleteTarget?.isGroupChat ||
+              deleteTarget?.admin?._id === currentUserId ||
+              deleteTarget?.admin === currentUserId ||
+              (deleteTarget?.adminIds || []).includes(currentUserId)) && (
+              <Button
+                variant="danger"
+                onClick={() => {
+                  const targetId = deleteTarget._id;
+                  setDeleteTarget(null);
+                  dispatch(deleteConversation(targetId, "everyone"));
+                }}
+              >
+                Delete for everyone
+              </Button>
+            )}
+          </>
+        }
+      >
+        <p className="text-sm text-muted">
+          “Delete for me” hides this conversation and clears old messages from your view. If the other person messages later, the chat reopens cleanly without old history.
+        </p>
+      </Modal>
+    </div>
   );
 };
 

@@ -3,143 +3,167 @@ import {
   INCOMING_CALL,
   CALL_ACCEPTED_BY_PEER,
   MY_CALL_ACCEPTED,
-  CALL_REJECTED,
-  CALL_ENDED,
-  SET_LOCAL_STREAM,
-  SET_REMOTE_STREAM,
+  CALL_FINISHED,
   CLEAR_CALL_STATE,
-  SET_CALL_ERROR,
-  SET_PEER_SOCKET_ID,
-  USER_OFFLINE,
-  USER_BUSY,
-  CALL_TIMEOUT,
+  SET_PEER_MEDIA_STATE,
+  CALL_HOLD_STATE,
+  CALL_WAITING_RECEIVED,
+  CALL_WAITING_CLEARED,
+  ACCEPT_WAITING_CALL,
+  SWAP_HELD_CALL,
+  PROMOTE_HELD_CALL,
+  CLEAR_HELD_CALL,
+  LOGOUT,
 } from "../types";
 
 const initialState = {
-  isCallInProgress: false,
-  isReceivingCall: false,
+  attemptId: 0,
   isMakingCall: false,
-  localStream: null,
-  remoteStream: null,
+  isReceivingCall: false,
+  isCallInProgress: false,
   callType: "audio",
-  caller: null, // { userId, username, avatar }
-  callee: null, // { userId, username, avatar }
-  peerSignal: null, // Offer or Answer
-  peerSocketId: null, // For direct ICE candidate exchange if needed by simple-peer or custom logic
-  callError: null,
-  peerInfo: null,
+  caller: null,
+  callee: null,
+  offer: null,
+  answer: null,
+  peerMedia: { muted: false, cameraOff: true, sharingScreen: false },
+  onHold: false,
+  peerOnHold: false,
+  waitingCall: null, // { callId, from, callType, signal }
+  heldCall: null, // { caller, callee, callType }
+  endInfo: null,
 };
+
+const isActive = (s) => s.isMakingCall || s.isReceivingCall || s.isCallInProgress;
 
 export default function callReducer(state = initialState, action) {
   const { type, payload } = action;
+
   switch (type) {
     case INITIATE_CALL:
-      if (state.isCallInProgress || state.isReceivingCall || state.isMakingCall)
-        return state;
-
+      if (isActive(state)) return state;
       return {
-        ...state,
+        ...initialState,
+        attemptId: state.attemptId + 1,
         isMakingCall: true,
         callType: payload.callType || "audio",
         caller: payload.caller,
         callee: payload.callee,
-        peerInfo: payload.callee,
       };
-    case INCOMING_CALL: // Received call offer from peer
-      if (state.isCallInProgress || state.isReceivingCall || state.isMakingCall)
-        return state;
+
+    case INCOMING_CALL:
+      if (isActive(state)) return state;
       return {
-        ...state,
+        ...initialState,
+        attemptId: state.attemptId + 1,
         isReceivingCall: true,
         callType: payload.callType || "audio",
         caller: payload.from,
         callee: payload.callee,
-        peerInfo: payload.from,
-        peerSignal: payload.signal,
+        offer: payload.signal,
       };
+
     case MY_CALL_ACCEPTED:
+      if (!state.isReceivingCall) return state;
+      return { ...state, isReceivingCall: false, isCallInProgress: true };
+
+    case CALL_ACCEPTED_BY_PEER:
+      if (!state.isMakingCall) return state;
+      return { ...state, isMakingCall: false, isCallInProgress: true, answer: payload.signal };
+
+    case CALL_HOLD_STATE:
+      if (!isActive(state)) return state;
       return {
         ...state,
+        ...(payload.side === "local"
+          ? { onHold: Boolean(payload.onHold) }
+          : { peerOnHold: Boolean(payload.onHold) }),
+      };
+
+    case CALL_WAITING_RECEIVED:
+      if (!isActive(state)) return state;
+      return { ...state, waitingCall: payload };
+
+    case CALL_WAITING_CLEARED:
+      return { ...state, waitingCall: null };
+
+    case ACCEPT_WAITING_CALL: {
+      if (!state.waitingCall) return state;
+      const w = state.waitingCall;
+      return {
+        ...state,
+        heldCall: {
+          caller: state.caller,
+          callee: state.callee,
+          callType: state.callType,
+        },
+        isMakingCall: false,
         isReceivingCall: false,
         isCallInProgress: true,
+        callType: w.callType || "audio",
+        caller: w.from,
+        callee: payload.me,
+        offer: w.signal,
+        answer: null,
+        onHold: false,
+        peerOnHold: false,
+        peerMedia: { muted: false, cameraOff: true, sharingScreen: false },
+        waitingCall: null,
       };
-    case CALL_ACCEPTED_BY_PEER: // Peer accepted our call
-      if (!state.isMakingCall) {
-        console.warn(
-          "Received CALL_ACCEPTED_BY_PEER but state is not isMakingCall."
-        );
-        return state; // Ignore if not waiting for an answer
-      }
+    }
+
+    case SWAP_HELD_CALL: {
+      if (!state.heldCall) return state;
+      return {
+        ...state,
+        caller: state.heldCall.caller,
+        callee: state.heldCall.callee,
+        callType: state.heldCall.callType,
+        heldCall: {
+          caller: state.caller,
+          callee: state.callee,
+          callType: state.callType,
+        },
+        onHold: false,
+        peerOnHold: false,
+      };
+    }
+
+    case PROMOTE_HELD_CALL: {
+      if (!state.heldCall) return state;
       return {
         ...state,
         isMakingCall: false,
+        isReceivingCall: false,
         isCallInProgress: true,
-        peerSignal: payload.signal, // The answer signal from peer
+        caller: state.heldCall.caller,
+        callee: state.heldCall.callee,
+        callType: state.heldCall.callType,
+        heldCall: null,
+        onHold: false,
+        peerOnHold: false,
       };
-    case SET_LOCAL_STREAM:
-      if (state.localStream && state.localStream !== payload) {
-        state.localStream.getTracks().forEach((track) => track.stop());
-      }
-      return { ...state, localStream: payload };
-    case SET_REMOTE_STREAM:
-      if (state.remoteStream && state.remoteStream !== payload) {
-        state.remoteStream.getTracks().forEach((track) => track.stop());
-      }
-      return { ...state, remoteStream: payload };
-    case CALL_REJECTED:
-      return {
-        ...initialState,
-        callError: {
-          message: `${payload.from?.username || "Peer"} rejected your call.`,
-          type: "rejected",
-        },
-      };
-    case USER_OFFLINE: // Socket received 'userOffline'
-      console.log("Reducer: USER_OFFLINE");
-      return {
-        ...initialState,
-        callError: {
-          message: `${payload.from?.username || "Peer"} is offline.`,
-          type: "offline",
-        },
-      };
-    case USER_BUSY:
-      return {
-        ...initialState,
-        callError: {
-          message: `${payload.from?.username || "Peer"} is currently busy.`,
-          type: "busy",
-        },
-      };
-    case CALL_TIMEOUT:
-      return {
-        ...initialState,
-        callError: {
-          message: `Call to ${state.callee?.username || "peer"} timed out.`,
-          type: "timeout",
-        },
-      };
+    }
 
-    case CALL_ENDED:
-      // Clean up streams if they are MediaStream objects
-      if (state.localStream) {
-        state.localStream.getTracks().forEach((track) => track.stop());
-      }
-      if (state.remoteStream) {
-        state.remoteStream.getTracks().forEach((track) => track.stop());
-      }
-      return { ...initialState }; // Reset call state
+    case CLEAR_HELD_CALL:
+      return state.heldCall ? { ...state, heldCall: null } : state;
+
+    case CALL_FINISHED: {
+      if (!isActive(state)) return state;
+      return {
+        ...initialState,
+        attemptId: state.attemptId,
+        endInfo: payload.silent ? null : payload,
+      };
+    }
+
+    case SET_PEER_MEDIA_STATE:
+      return isActive(state) ? { ...state, peerMedia: { ...state.peerMedia, ...payload } } : state;
+
     case CLEAR_CALL_STATE:
-      if (state.localStream)
-        state.localStream.getTracks().forEach((track) => track.stop());
-      if (state.remoteStream)
-        state.remoteStream.getTracks().forEach((track) => track.stop());
-      return { ...initialState };
-    case SET_CALL_ERROR:
-      return { ...state, callError: payload };
+    case LOGOUT:
+      return { ...initialState, attemptId: state.attemptId };
 
-    case SET_PEER_SOCKET_ID:
-      return { ...state, peerSocketId: payload };
     default:
       return state;
   }

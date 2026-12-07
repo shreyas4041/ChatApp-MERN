@@ -1,56 +1,87 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   BrowserRouter as Router,
   Routes,
   Route,
   Navigate,
+  useLocation,
 } from "react-router-dom";
 import { useSelector, useDispatch } from "react-redux";
-import {
-  ThemeProvider,
-  CssBaseline,
-  Box,
-  CircularProgress,
-  Typography,
-} from "@mui/material";
-import { getAppTheme } from "./styles/theme";
-import { loadUser, logout } from "./redux/actions/authActions";
+import { Spinner } from "./components/ui";
+import { loadUser, forceLogout } from "./redux/actions/authActions";
+import { syncSystemTheme } from "./redux/actions/themeActions";
 import { initializeSocket, disconnectSocket } from "./services/socketService";
 import { clearCallStateAction } from "./redux/actions/callActions";
+import { fetchUnseenMissedCount } from "./redux/actions/callHistoryActions";
+import { fetchPendingRequests } from "./redux/actions/friendRequestActions";
 import {
   clearNotifications,
   fetchNotifications,
 } from "./redux/actions/notificationActions";
 
-// Import ToastContainer and toast
 import { ToastContainer, toast, Bounce } from "react-toastify";
-import "react-toastify/dist/ReactToastify.css"; // Import the styles
+import "react-toastify/dist/ReactToastify.css";
 
 import HomePage from "./pages/HomePage";
 import AuthPage from "./pages/AuthPage";
 import ChatPage from "./pages/ChatPage";
 import ContactsPage from "./pages/ContactsPage";
-import Navbar from "./components/layout/Navbar";
-import ProtectedRoute from "./components/common/ProtectedRoute";
 import ProfileSettings from "./pages/ProfileSettings";
+import CallsPage from "./pages/CallsPage";
+import MeetingsPage from "./pages/MeetingsPage";
+import MeetingRoomPage from "./pages/MeetingRoomPage";
+import JoinGroupPage from "./pages/JoinGroupPage";
+import AdminPage from "./pages/AdminPage";
+import AppShell from "./components/layout/AppShell";
+import ProtectedRoute from "./components/common/ProtectedRoute";
 import CallModal from "./components/Call/CallModal";
+
+// After logging in, go back to the page that required it (e.g. a meeting link).
+const PostLoginRedirect = () => {
+  const location = useLocation();
+  const from = location.state?.from;
+  return <Navigate to={from ? `${from.pathname}${from.search || ""}` : "/chat"} replace />;
+};
 
 function App() {
   const dispatch = useDispatch();
-  const themeMode = useSelector((state) => state.theme.mode);
+  const { mode: themeMode, accent } = useSelector((state) => state.theme);
   const {
     isAuthenticated,
     user,
     loading: authLoadingFromState,
   } = useSelector((state) => state.auth);
-  const theme = useMemo(() => getAppTheme(themeMode), [themeMode]);
   const [initialLoadAttempted, setInitialLoadAttempted] = useState(false);
+
+  // Follow the OS light/dark setting while the preference is "system".
+  useEffect(() => {
+    const query = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = () => dispatch(syncSystemTheme());
+    query.addEventListener?.("change", onChange);
+    return () => query.removeEventListener?.("change", onChange);
+  }, [dispatch]);
+
+  // Tailwind reads `.dark` and `data-accent` on <html>; the colour tokens in
+  // index.css do the rest.
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle("dark", themeMode === "dark");
+    root.dataset.accent = accent;
+    root.style.colorScheme = themeMode;
+
+    // Tint the mobile browser chrome to match the active theme.
+    const canvas = getComputedStyle(root).getPropertyValue("--canvas").trim();
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute("content", `rgb(${canvas.split(" ").join(",")})`);
+  }, [themeMode, accent]);
 
   useEffect(() => {
     if (isAuthenticated && user?._id) {
       initializeSocket(dispatch, user._id);
-
       dispatch(fetchNotifications());
+      dispatch(fetchUnseenMissedCount());
+      dispatch(fetchPendingRequests()); // badge on "People"
     } else {
       disconnectSocket();
       dispatch(clearCallStateAction());
@@ -58,7 +89,6 @@ function App() {
     }
 
     return () => {
-      console.log("App Cleanup: Disconnecting socket and clearing states.");
       disconnectSocket();
       dispatch(clearCallStateAction());
       dispatch(clearNotifications());
@@ -80,25 +110,10 @@ function App() {
   }, [dispatch, user, initialLoadAttempted, authLoadingFromState]);
 
   useEffect(() => {
-    if (isAuthenticated && user) {
-      initializeSocket(dispatch, user._id);
-    } else {
-      disconnectSocket();
-    }
-
-    return () => {
-      if (!isAuthenticated) {
-        disconnectSocket();
-        dispatch(clearCallStateAction());
-      }
-    };
-  }, [isAuthenticated, user, dispatch]);
-
-  useEffect(() => {
     const handleAuthError = (e) => {
-      if (e.detail && (e.detail.status === 401 || e.detail.status === 403)) {
-        console.log("Global auth error detected, logging out.");
-        dispatch(logout());
+      // Ignore stray 401s that arrive after we already logged out.
+      if (e.detail?.status === 401 && localStorage.getItem("token")) {
+        dispatch(forceLogout());
         toast.error("Session expired. Please log in again.", {
           position: "top-right",
         });
@@ -110,117 +125,67 @@ function App() {
     };
   }, [dispatch]);
 
-  useEffect(() => {
-    const handleKeyDown = (e) => {
-      if (e.ctrlKey && e.key === "k") {
-        e.preventDefault();
-        const searchInput = document.getElementById("global-search-input");
-        searchInput?.focus();
-      }
-
-      if (e.key === "Escape") {
-        const activeModal = document.querySelector(
-          '[role="dialog"]:not([aria-hidden="true"])',
-        );
-        if (activeModal) {
-          const closeButton = activeModal.querySelector(
-            '[aria-label="close"], [aria-label="Close"], button[class*="close"]',
-          );
-          if (closeButton) {
-            closeButton.click();
-          } else {
-            const backdrop = activeModal.closest('[class*="MuiDialog"]');
-            if (backdrop) {
-              const closeIcon = backdrop.querySelector(
-                '[class*="MuiDialogTitle"] button, [class*="MuiIconButton"]',
-              );
-              if (closeIcon) closeIcon.click();
-            }
-          }
-        }
-      }
-
-      if ((e.ctrlKey || e.metaKey) && e.key === "/") {
-        e.preventDefault();
-        document.body.classList.toggle("debug-mode");
-      }
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
-
   const showLoader =
     (!initialLoadAttempted && localStorage.getItem("token")) ||
     (initialLoadAttempted && authLoadingFromState && !user);
 
   if (showLoader) {
     return (
-      <ThemeProvider theme={theme}>
-        <CssBaseline />
-        <Box
-          display="flex"
-          flexDirection="column"
-          justifyContent="center"
-          alignItems="center"
-          minHeight="100vh"
-          sx={{ backgroundColor: theme.palette.background.default }}
-        >
-          <CircularProgress
-            size={36}
-            sx={{ color: (t) => t.palette.text.secondary }}
-          />
-          <Typography
-            variant="body2"
-            sx={{
-              mt: 2,
-              color: (t) => t.palette.text.disabled,
-              fontWeight: 500,
-              letterSpacing: "0.05em",
-            }}
-          >
-            Loading...
-          </Typography>
-        </Box>
-      </ThemeProvider>
+      <div className="app-viewport grid place-items-center text-accent">
+        <Spinner size={36} />
+      </div>
     );
   }
 
   return (
-    <ThemeProvider theme={theme}>
-      <CssBaseline />
+    <>
       <Router>
-        <Navbar />
         <Routes>
-          <Route path="/" element={<HomePage />} />
+          <Route
+            path="/"
+            element={
+              isAuthenticated ? <Navigate to="/chat" replace /> : <HomePage />
+            }
+          />
           <Route
             path="/auth"
-            element={
-              isAuthenticated ? <Navigate to="/chat" replace /> : <AuthPage />
-            }
+            element={isAuthenticated ? <PostLoginRedirect /> : <AuthPage />}
+          />
+          <Route
+            path="/reset-password"
+            element={isAuthenticated ? <Navigate to="/profile" replace /> : <AuthPage initialMode="forgot" />}
           />
 
+          {/* Everything below needs a logged-in user and shares the app shell. */}
           <Route
-            path="/chat"
             element={
-              <ProtectedRoute isAuthenticated={isAuthenticated}>
-                <ChatPage />
+              <ProtectedRoute>
+                <AppShell />
+              </ProtectedRoute>
+            }
+          >
+            <Route path="/chat" element={<ChatPage />} />
+            <Route path="/calls" element={<CallsPage />} />
+            <Route path="/meetings" element={<MeetingsPage />} />
+            <Route path="/contacts" element={<ContactsPage />} />
+            <Route path="/profile" element={<ProfileSettings />} />
+            <Route path="/admin" element={<AdminPage />} />
+          </Route>
+
+          {/* The meeting room is full-screen, so it sits outside the app shell. */}
+          <Route
+            path="/meet/:code"
+            element={
+              <ProtectedRoute>
+                <MeetingRoomPage />
               </ProtectedRoute>
             }
           />
           <Route
-            path="/contacts"
+            path="/join/:inviteCode"
             element={
-              <ProtectedRoute isAuthenticated={isAuthenticated}>
-                <ContactsPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/profile"
-            element={
-              <ProtectedRoute isAuthenticated={isAuthenticated}>
-                <ProfileSettings />
+              <ProtectedRoute>
+                <JoinGroupPage />
               </ProtectedRoute>
             }
           />
@@ -230,22 +195,21 @@ function App() {
             element={<Navigate to={isAuthenticated ? "/chat" : "/"} replace />}
           />
         </Routes>
+        <CallModal />
       </Router>
-      <CallModal />
       <ToastContainer
         position="top-right"
-        autoClose={5000}
-        hideProgressBar={false}
-        newestOnTop={false}
-        closeOnClick={false}
-        rtl={false}
+        autoClose={4000}
+        hideProgressBar
+        newestOnTop
+        closeOnClick
         pauseOnFocusLoss
         draggable
         pauseOnHover
         theme={themeMode === "dark" ? "dark" : "light"}
         transition={Bounce}
       />
-    </ThemeProvider>
+    </>
   );
 }
 

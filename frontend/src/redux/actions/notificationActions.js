@@ -147,7 +147,17 @@ export const handleNotificationClick =
       case "friendRequest":
       case "friendRequestAccepted":
       case "friendRequestDeclined":
-        if (navigate) navigate("/contacts");
+        if (navigate) {
+          navigate(notification.type === "friendRequest" ? "/contacts?tab=requests" : "/contacts");
+        }
+        break;
+      case "meetingInvite":
+      case "meetingReminder":
+      case "meetingCancelled":
+        if (navigate) navigate("/meetings");
+        break;
+      case "callMissed":
+        if (navigate) navigate("/calls");
         break;
       case "newMessage":
         const conversationId = notification.relatedEntity;
@@ -193,11 +203,6 @@ export const handleNotificationClick =
             if (navigate) navigate("/chat");
           }
         }
-        break;
-      case "callMissed":
-        console.log(
-          "Notification clicked: Call Missed. Implement navigation or action!"
-        );
         break;
       default:
         console.log(

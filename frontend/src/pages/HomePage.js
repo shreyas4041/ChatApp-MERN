@@ -1,106 +1,76 @@
 import React from "react";
-import { Link as RouterLink } from "react-router-dom";
-import { useSelector } from "react-redux";
-import { Container, Typography, Button, Box, Paper, Grid } from "@mui/material";
-import ChatIcon from "@mui/icons-material/Chat";
-import VideoCallIcon from "@mui/icons-material/VideoCall";
-import GroupIcon from "@mui/icons-material/Group";
-import SecurityIcon from "@mui/icons-material/Security";
-import EmojiEmotionsIcon from "@mui/icons-material/EmojiEmotions";
+import { Link } from "react-router-dom";
+import { useDispatch, useSelector } from "react-redux";
+import { Laptop, MessageCircle, Moon, Sun, Users, Video } from "lucide-react";
+import BrandLogo from "../components/layout/BrandLogo";
+import Showcase from "../components/Auth/Showcase";
+import { Button, IconButton } from "../components/ui";
+import { toggleTheme } from "../redux/actions/themeActions";
+import { APP_NAME, APP_TAGLINE } from "../config/appConfig";
+
+const FEATURES = [
+  { icon: MessageCircle, title: "Chats", text: "Replies in real time, reactions, voice messages and files." },
+  { icon: Video, title: "Calls & meetings", text: "Voice, video and screen sharing in your browser." },
+  { icon: Users, title: "Friends & groups", text: "Send requests, make groups and decide who is in." },
+  { icon: Laptop, title: "Your devices", text: "See where you are logged in and sign out remotely." },
+];
 
 const HomePage = () => {
-  const { isAuthenticated, user } = useSelector((state) => state.auth);
+  const dispatch = useDispatch();
+  const themeMode = useSelector((state) => state.theme.mode);
 
   return (
-    <Container maxWidth="md" sx={{ textAlign: "center", mt: 4 }}>
-      <Paper
-        elevation={0}
-        sx={{
-          p: { xs: 3, md: 6 },
-        }}
-      >
-        <Typography variant="h3" component="h1" gutterBottom sx={{ fontWeight: 700 }}>
-          Welcome to ChatApp!
-        </Typography>
-        <Typography variant="h6" color="textSecondary" paragraph>
-          Connect and chat with your friends in real-time. Fast, secure, and feature-rich messaging.
-        </Typography>
+    <div className="flex min-h-[100dvh] w-full flex-col bg-frame md:p-1.5">
+        <div className="flex flex-1 flex-col bg-surface md:rounded-[24px]">
+          <header className="flex items-center justify-between px-5 py-4 sm:px-8 sm:py-6 lg:px-14">
+            <BrandLogo size={40} />
+            <div className="flex items-center gap-2">
+              <IconButton label="Toggle theme" className="bg-elevated" onClick={() => dispatch(toggleTheme())}>
+                {themeMode === "dark" ? <Sun size={18} /> : <Moon size={18} />}
+              </IconButton>
+              <Button as={Link} to="/auth" size="sm">
+                Log in
+              </Button>
+            </div>
+          </header>
 
-        {!isAuthenticated && (
-          <Box sx={{ mb: 4, mt: 2 }}>
-            <Grid container spacing={2} justifyContent="center">
-              <Grid item xs={6} sm={3}>
-                <Box sx={{ textAlign: "center", p: 2 }}>
-                  <ChatIcon sx={{ fontSize: 40, color: "primary.main", mb: 1 }} />
-                  <Typography variant="body2">Instant Messaging</Typography>
-                </Box>
-              </Grid>
-              <Grid item xs={6} sm={3}>
-                <Box sx={{ textAlign: "center", p: 2 }}>
-                  <VideoCallIcon sx={{ fontSize: 40, color: "primary.main", mb: 1 }} />
-                  <Typography variant="body2">Video Calls</Typography>
-                </Box>
-              </Grid>
-              <Grid item xs={6} sm={3}>
-                <Box sx={{ textAlign: "center", p: 2 }}>
-                  <GroupIcon sx={{ fontSize: 40, color: "primary.main", mb: 1 }} />
-                  <Typography variant="body2">Group Chats</Typography>
-                </Box>
-              </Grid>
-              <Grid item xs={6} sm={3}>
-                <Box sx={{ textAlign: "center", p: 2 }}>
-                  <SecurityIcon sx={{ fontSize: 40, color: "primary.main", mb: 1 }} />
-                  <Typography variant="body2">End-to-End Encrypted</Typography>
-                </Box>
-              </Grid>
-            </Grid>
-          </Box>
-        )}
+          <main className="flex flex-1 flex-col px-5 pb-8 sm:px-8 lg:px-14">
+            <section className="grid flex-1 items-center gap-10 py-8 md:grid-cols-2 lg:gap-20">
+              <div>
+                <h1 className="text-4xl font-extrabold leading-[1.08] tracking-tight text-ink sm:text-5xl">
+                  {APP_TAGLINE}
+                </h1>
+                <p className="mt-5 max-w-md text-lg text-muted">
+                  {APP_NAME} keeps your messages, calls and friends in one place, on every device.
+                </p>
+                <div className="mt-8 flex flex-wrap gap-3">
+                  <Button as={Link} to="/auth" size="lg">
+                    Get started
+                  </Button>
+                  <Button as={Link} to="/auth" size="lg" variant="soft">
+                    I have an account
+                  </Button>
+                </div>
+              </div>
+              <div className="app-backdrop grid h-full place-items-center rounded-[28px] p-5 sm:p-8">
+                <Showcase className="w-full max-w-[400px] xl:max-w-[480px]" />
+              </div>
+            </section>
 
-        {isAuthenticated && user ? (
-          <Box>
-            <Typography variant="h5" gutterBottom>
-              Hello, {user.username}!
-            </Typography>
-            <Typography variant="body1" color="textSecondary" paragraph>
-              Ready to chat? Your friends are waiting for you.
-            </Typography>
-            <Button
-              component={RouterLink}
-              to="/chat"
-              variant="contained"
-              color="primary"
-              size="large"
-              sx={{ mr: 2 }}
-            >
-              Go to Chat
-            </Button>
-            <Button
-              component={RouterLink}
-              to="/contacts"
-              variant="outlined"
-              color="primary"
-              size="large"
-            >
-              Find Friends
-            </Button>
-          </Box>
-        ) : (
-          <Box>
-            <Button
-              component={RouterLink}
-              to="/auth"
-              variant="contained"
-              color="primary"
-              size="large"
-              sx={{ mr: 2 }}
-            >
-              Login / Register
-            </Button>
-          </Box>
-        )}
-      </Paper>
-    </Container>
+            <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {FEATURES.map(({ icon: Icon, title, text }) => (
+                <article key={title} className="rounded-3xl bg-elevated p-5">
+                  <span className="mb-4 grid h-11 w-11 place-items-center rounded-2xl bg-accent text-on-accent">
+                    <Icon size={21} />
+                  </span>
+                  <h3 className="mb-1 font-bold text-ink">{title}</h3>
+                  <p className="text-sm text-muted">{text}</p>
+                </article>
+              ))}
+            </section>
+          </main>
+        </div>
+    </div>
   );
 };
 

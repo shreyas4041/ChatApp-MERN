@@ -1,10 +1,13 @@
 const express = require("express");
 const { protect } = require("../middleware/authMiddleware");
+const conversationControllerModule = require("../controllers/conversationController");
+const { wrapController } = require("../utils/asyncHandler");
 const {
   accessOrCreateConversation,
   fetchConversations,
   createGroupChat,
   getConversationMessages,
+  searchConversationMessages,
   renameGroup,
   addToGroup,
   removeFromGroup,
@@ -19,50 +22,108 @@ const {
   getGroupAdmin,
   clearConversationMessages,
   deleteConversation,
-} = require("../controllers/conversationController");
+  updateConversationCategory,
+  archiveConversation,
+  pinConversation,
+  muteConversation,
+  saveDraft,
+  setDisappearingDuration,
+  togglePinMessage,
+  updateGroupAdmins,
+  updateGroupSettings,
+  generateInviteLink,
+  revokeInviteLink,
+  previewInvite,
+  joinByInvite,
+  getSharedMedia,
+} = wrapController(conversationControllerModule);
 const { avatarUpload } = require("../middleware/avatarUpload");
+const {
+  messageMutationLimiter,
+  profileUpdateLimiter,
+} = require("../middleware/rateLimiters");
 
 const router = express.Router();
 
 router
   .route("/")
-  .post(protect, accessOrCreateConversation) // Create or access a 1-on-1 conversation
+  .post(protect, profileUpdateLimiter, accessOrCreateConversation) // Create or access a 1-on-1 conversation
   .get(protect, fetchConversations); // Fetch all conversations for the user
 
 // Group chat routes
-router.route("/group").post(protect, createGroupChat); // Create a group chat
+router.route("/group").post(protect, profileUpdateLimiter, createGroupChat); // Create a group chat
+
+// Group invite links (must come before /:conversationId param routes)
+router.get("/invite/:inviteCode", protect, previewInvite);
+router.post("/invite/:inviteCode/join", protect, profileUpdateLimiter, joinByInvite);
 
 // Group management routes
-router.route("/group/:conversationId/rename").put(protect, renameGroup); // Rename a group
-router.route("/group/:conversationId/add").put(protect, addToGroup); // Add a user to a group
-router.route("/group/:conversationId/remove").put(protect, removeFromGroup); // Remove a user from a group
-router.route("/group/:conversationId/delete").delete(protect, deleteGroup); // Delete a group
+router
+  .route("/group/:conversationId/rename")
+  .put(protect, profileUpdateLimiter, renameGroup); // Rename a group
+router
+  .route("/group/:conversationId/add")
+  .put(protect, profileUpdateLimiter, addToGroup); // Add a user to a group
+router
+  .route("/group/:conversationId/remove")
+  .put(protect, profileUpdateLimiter, removeFromGroup); // Remove a user from a group
+router
+  .route("/group/:conversationId/delete")
+  .delete(protect, profileUpdateLimiter, deleteGroup); // Delete a group
+router.put("/group/:conversationId/admins", protect, profileUpdateLimiter, updateGroupAdmins);
+router.put("/group/:conversationId/settings", protect, profileUpdateLimiter, updateGroupSettings);
+router
+  .route("/group/:conversationId/invite-link")
+  .post(protect, profileUpdateLimiter, generateInviteLink)
+  .delete(protect, profileUpdateLimiter, revokeInviteLink);
 
 // Message-related routes
+router.get("/:conversationId/messages/search", protect, searchConversationMessages);
 router.route("/:conversationId/messages").get(protect, getConversationMessages); // Fetch messages for a conversation
-router.route("/:conversationId/mark-all-as-read").put(protect, markAllAsRead); // Mark all messages as read in a conversation
+router.put("/:conversationId/messages/:messageId/pin", protect, messageMutationLimiter, togglePinMessage);
+router.get("/:conversationId/media", protect, getSharedMedia); // Shared photos, files, links
+router
+  .route("/:conversationId/mark-all-as-read")
+  .put(protect, messageMutationLimiter, markAllAsRead); // Mark all messages as read in a conversation
 router
   .route("/messages/:messageId/mark-as-read")
-  .put(protect, markMessageAsRead); // Mark a specific message as read
+  .put(protect, messageMutationLimiter, markMessageAsRead); // Mark a specific message as read
 
 // Group information routes
 router.route("/group/:conversationId/members").get(protect, getGroupMembers); // Get all group members
 router
   .route("/group/:conversationId/avatar")
   .get(protect, getGroupAvatar) // Get group avatar
-  .put(protect, avatarUpload, updateGroupAvatar); // Update group avatar
+  .put(protect, profileUpdateLimiter, avatarUpload, updateGroupAvatar); // Update group avatar
 router
   .route("/group/:conversationId/name")
   .get(protect, getGroupName) // Get group name
-  .put(protect, updateGroupName); // Update group name
+  .put(protect, profileUpdateLimiter, updateGroupName); // Update group name
 router.route("/group/:conversationId/admin").get(protect, getGroupAdmin); // Get group admin
 
 // Clear conversation messages
 router
   .route("/:conversationId/clear")
-  .delete(protect, clearConversationMessages); // Clear all messages in a conversation
+  .delete(protect, messageMutationLimiter, clearConversationMessages); // Clear all messages in a conversation
 
 // delete conversation
-router.delete("/:conversationId", protect, deleteConversation);
+router.delete(
+  "/:conversationId",
+  protect,
+  messageMutationLimiter,
+  deleteConversation,
+);
+
+// Category routes
+router.put("/:conversationId/category", protect, updateConversationCategory);
+
+// Archive routes
+router.put("/:conversationId/archive", protect, archiveConversation);
+
+// Pin routes
+router.put("/:conversationId/pin", protect, pinConversation);
+router.put("/:conversationId/mute", protect, muteConversation);
+router.put("/:conversationId/draft", protect, saveDraft);
+router.put("/:conversationId/disappearing", protect, profileUpdateLimiter, setDisappearingDuration);
 
 module.exports = router;
