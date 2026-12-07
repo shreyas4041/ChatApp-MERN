@@ -12,6 +12,7 @@ import {
   Mail,
   Mic,
   Music,
+  UserPlus,
   Video,
   X,
 } from "lucide-react";
@@ -19,6 +20,8 @@ import { fetchSharedMedia } from "../../redux/actions/chatActions";
 import { API_URL } from "../../api";
 import { Avatar, Button, IconButton, cn } from "../ui";
 import ReportUserModal from "../Safety/ReportUserModal";
+import GroupDetails from "./GroupDetails";
+import AddMemberModal from "./AddMemberModal";
 
 const fileUrl = (path) => `${API_URL?.replace("/api", "") || ""}${path}`;
 
@@ -127,17 +130,31 @@ const Card = ({ title, onClose, children, className }) => (
 // Right-hand column: "Group Info" + members, or contact details for 1:1 chats.
 const ConversationInfoPanel = ({ conversation, currentUser, onClose, onBlockUser, isBlocked }) => {
   const [reportOpen, setReportOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
   const isGroup = conversation.isGroupChat;
   const other = isGroup ? null : conversation.members?.find((m) => m._id !== currentUser?._id);
 
   if (isGroup) {
     const adminId = conversation.admin?._id || conversation.admin;
+    const isAdmin = adminId === currentUser?._id || (conversation.adminIds || []).includes(currentUser?._id);
     return (
       <div className="flex h-full min-h-0 flex-col gap-1.5">
-        <Card title="Group Info" onClose={onClose} className="max-h-[56%]">
+        <Card title={conversation.isChannel ? "Channel Info" : "Group Info"} onClose={onClose} className="max-h-[56%]">
+          <GroupDetails conversation={conversation} canEdit={false} />
           <SharedFiles conversationId={conversation._id} />
         </Card>
         <Card title={`${conversation.members.length} members`} className="flex-1 !bg-elevated">
+          {isAdmin && !conversation.archivedAt && (
+            <Button
+              fullWidth
+              size="sm"
+              startIcon={<UserPlus size={15} />}
+              onClick={() => setAddOpen(true)}
+              className="mb-2"
+            >
+              Add people
+            </Button>
+          )}
           <ul className="flex flex-col gap-1">
             {conversation.members.map((member) => (
               <li key={member._id} className="flex items-center gap-3 rounded-xl py-1.5">
@@ -155,6 +172,7 @@ const ConversationInfoPanel = ({ conversation, currentUser, onClose, onBlockUser
             ))}
           </ul>
         </Card>
+        <AddMemberModal open={addOpen} onClose={() => setAddOpen(false)} conversation={conversation} />
       </div>
     );
   }
@@ -170,6 +188,11 @@ const ConversationInfoPanel = ({ conversation, currentUser, onClose, onBlockUser
           <p className={cn("text-xs", other?.online ? "text-success" : "text-muted")}>
             {other?.online ? "online" : "offline"}
           </p>
+          {(other?.status?.text || other?.status?.emoji) && (
+            <p className="mt-2 break-words rounded-2xl bg-elevated px-3 py-1.5 text-sm text-ink">
+              {other.status.emoji} {other.status.text}
+            </p>
+          )}
         </div>
         <div className="mb-5 space-y-2 text-[13px] text-ink">
           <p className="flex items-center gap-3">

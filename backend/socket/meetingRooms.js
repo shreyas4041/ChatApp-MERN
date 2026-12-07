@@ -7,6 +7,8 @@ const waitingRooms = new Map();
 const admitted = new Map();
 // In-meeting transient chat messages: code -> Array<{ id, user, text, timestamp }>
 const chatLogs = new Map();
+// Shared whiteboard strokes: code -> Array<stroke>
+const whiteboards = new Map();
 
 // Mesh WebRTC: every participant connects to every other one, so the cost
 // grows quickly. 6 keeps CPU/bandwidth reasonable without a media server.
@@ -65,11 +67,22 @@ const appendChat = (code, msg) => {
 
 const getChatLog = (code) => chatLogs.get(code) || [];
 
+const appendStroke = (code, stroke) => {
+  if (!whiteboards.has(code)) whiteboards.set(code, []);
+  const list = whiteboards.get(code);
+  list.push(stroke);
+  if (list.length > 500) list.shift();
+};
+
+const getWhiteboard = (code) => whiteboards.get(code) || [];
+const clearWhiteboard = (code) => whiteboards.set(code, []);
+
 const closeRoom = (code) => {
   rooms.delete(code);
   waitingRooms.delete(code);
   admitted.delete(code);
   chatLogs.delete(code);
+  whiteboards.delete(code);
 };
 
 const isUserInMeeting = (userId) => [...rooms.values()].some((room) => room.has(userId));
@@ -96,6 +109,9 @@ module.exports = {
   isAdmitted,
   appendChat,
   getChatLog,
+  appendStroke,
+  getWhiteboard,
+  clearWhiteboard,
   closeRoom,
   listRooms,
   isUserInMeeting,

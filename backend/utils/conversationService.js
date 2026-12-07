@@ -17,6 +17,9 @@ const DEFAULT_SETTINGS = {
   isHidden: false,
   clearedBefore: null,
   category: "personal",
+  wallpaper: "",
+  notifyLevel: "",
+  markedUnreadFrom: null,
 };
 
 const idOf = (value) => String(value?._id || value);
@@ -27,6 +30,10 @@ const isGroupAdmin = (conversation, userId) => {
   if (conversation.admin && idOf(conversation.admin) === uid) return true;
   return (conversation.admins || []).some((a) => idOf(a) === uid);
 };
+
+// Channels stay quiet unless you are mentioned; other chats notify every message.
+const effectiveNotifyLevel = (conversation, settings) =>
+  settings.notifyLevel || (conversation.isChannel ? "mentions" : "all");
 
 const isMutedNow = (settings) => {
   if (!settings?.isMuted) return false;
@@ -64,8 +71,9 @@ const setUserSetting = (conversation, userId, patch) => {
 // and member presence filtered by each member's privacy rules.
 const serializeForUser = (conversation, userId, extra = {}) => {
   const plain = conversation.toObject ? conversation.toObject() : { ...conversation };
-  const { isPinned, isArchived, isMuted, mutedUntil, draft, draftReplyTo, category } =
-    getUserSettings(conversation, userId);
+  const settings = getUserSettings(conversation, userId);
+  const { isPinned, isArchived, isMuted, mutedUntil, draft, draftReplyTo, category, wallpaper } =
+    settings;
   delete plain.userSettings;
 
   if (Array.isArray(plain.members)) {
@@ -81,12 +89,16 @@ const serializeForUser = (conversation, userId, extra = {}) => {
   return {
     ...plain,
     isPinned,
-    isArchived,
+    // An archived channel is archived for everyone.
+    isArchived: isArchived || Boolean(plain.archivedAt),
     isMuted,
     mutedUntil,
     draft: draft || "",
     draftReplyTo: draftReplyTo || null,
     category,
+    wallpaper: wallpaper || "",
+    notifyLevel: effectiveNotifyLevel(conversation, settings),
+    markedUnreadFrom: settings.markedUnreadFrom || null,
     ...extra,
   };
 };
@@ -111,13 +123,26 @@ const populateConversation = (query) =>
       populate: { path: "sender", select: SENDER_FIELDS },
     });
 
-const countUnread = (conversationId, userId, unreadClearedAt = null, clearedBefore = null) => {
+const countUnread = (
+  conversationId,
+  userId,
+  unreadClearedAt = null,
+  clearedBefore = null,
+  markedUnreadFrom = null,
+) => {
   const query = {
     conversation: conversationId,
-    readBy: { $ne: userId },
+    threadRoot: null,
     deletedFor: { $ne: userId },
     $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }],
   };
+  if (markedUnreadFrom) {
+    // "Mark unread" counts from that message on, without touching read receipts.
+    query.sender = { $ne: userId };
+    query.timestamp = { $gte: new Date(markedUnreadFrom) };
+    return Message.countDocuments(query);
+  }
+  query.readBy = { $ne: userId };
   const cutoff = [unreadClearedAt, clearedBefore]
     .filter(Boolean)
     .map((d) => new Date(d))
@@ -132,8 +157,14 @@ const loadConversationForUser = async (conversationId, userId) => {
     Conversation.findById(conversationId),
   );
   if (!conversation) return null;
-  const { unreadClearedAt, clearedBefore } = getUserSettings(conversation, userId);
-  const unreadCount = await countUnread(conversation._id, userId, unreadClearedAt, clearedBefore);
+  const { unreadClearedAt, clearedBefore, markedUnreadFrom } = getUserSettings(conversation, userId);
+  const unreadCount = await countUnread(
+    conversation._id,
+    userId,
+    unreadClearedAt,
+    clearedBefore,
+    markedUnreadFrom,
+  );
   const serialized = serializeForUser(conversation, userId, { unreadCount });
   if (
     clearedBefore &&
@@ -166,6 +197,7 @@ module.exports = {
   idOf,
   isGroupAdmin,
   isMutedNow,
+  effectiveNotifyLevel,
   getUserSettings,
   setUserSetting,
   serializeForUser,

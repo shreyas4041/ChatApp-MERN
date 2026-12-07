@@ -71,3 +71,14 @@ export const endMeeting = (code) => async (dispatch) => {
     return false;
   }
 };
+
+// Who joined, and for how long.
+export const fetchAttendance = (code) => async () => {
+  try {
+    const res = await api.get(`/meetings/${encodeURIComponent(code)}/attendance`);
+    return res.data;
+  } catch (err) {
+    toast.error(errorOf(err));
+    return null;
+  }
+};

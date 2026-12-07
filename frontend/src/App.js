@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { Suspense, lazy, useEffect, useState } from "react";
 import {
   BrowserRouter as Router,
   Routes,
@@ -28,13 +28,25 @@ import ChatPage from "./pages/ChatPage";
 import ContactsPage from "./pages/ContactsPage";
 import ProfileSettings from "./pages/ProfileSettings";
 import CallsPage from "./pages/CallsPage";
-import MeetingsPage from "./pages/MeetingsPage";
-import MeetingRoomPage from "./pages/MeetingRoomPage";
 import JoinGroupPage from "./pages/JoinGroupPage";
-import AdminPage from "./pages/AdminPage";
+import ActivityPage from "./pages/ActivityPage";
 import AppShell from "./components/layout/AppShell";
 import ProtectedRoute from "./components/common/ProtectedRoute";
 import CallModal from "./components/Call/CallModal";
+import { fetchWorkspaces } from "./redux/actions/workspaceActions";
+import { fetchStories } from "./redux/actions/storyActions";
+
+// Loaded only when first opened, so the app starts faster.
+const MeetingsPage = lazy(() => import("./pages/MeetingsPage"));
+const MeetingRoomPage = lazy(() => import("./pages/MeetingRoomPage"));
+const AdminPage = lazy(() => import("./pages/AdminPage"));
+
+const PageLoader = () => (
+  <div className="grid min-h-0 flex-1 place-items-center text-accent">
+    <Spinner size={32} />
+  </div>
+);
+const Lazy = ({ children }) => <Suspense fallback={<PageLoader />}>{children}</Suspense>;
 
 // After logging in, go back to the page that required it (e.g. a meeting link).
 const PostLoginRedirect = () => {
@@ -82,6 +94,8 @@ function App() {
       dispatch(fetchNotifications());
       dispatch(fetchUnseenMissedCount());
       dispatch(fetchPendingRequests()); // badge on "People"
+      dispatch(fetchWorkspaces());
+      dispatch(fetchStories());
     } else {
       disconnectSocket();
       dispatch(clearCallStateAction());
@@ -166,10 +180,11 @@ function App() {
           >
             <Route path="/chat" element={<ChatPage />} />
             <Route path="/calls" element={<CallsPage />} />
-            <Route path="/meetings" element={<MeetingsPage />} />
+            <Route path="/meetings" element={<Lazy><MeetingsPage /></Lazy>} />
+            <Route path="/activity" element={<ActivityPage />} />
             <Route path="/contacts" element={<ContactsPage />} />
             <Route path="/profile" element={<ProfileSettings />} />
-            <Route path="/admin" element={<AdminPage />} />
+            <Route path="/admin" element={<Lazy><AdminPage /></Lazy>} />
           </Route>
 
           {/* The meeting room is full-screen, so it sits outside the app shell. */}
@@ -177,7 +192,9 @@ function App() {
             path="/meet/:code"
             element={
               <ProtectedRoute>
-                <MeetingRoomPage />
+                <Lazy>
+                  <MeetingRoomPage />
+                </Lazy>
               </ProtectedRoute>
             }
           />

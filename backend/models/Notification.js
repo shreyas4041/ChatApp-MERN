@@ -33,6 +33,10 @@ const notificationSchema = new mongoose.Schema(
         "accountWarning",
         "mention",
         "groupCallStarted",
+        "reminder",
+        "threadReply",
+        "channelInvite",
+        "workspaceInvite",
       ],
     },
     content: {

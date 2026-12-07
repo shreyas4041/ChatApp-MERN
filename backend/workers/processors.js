@@ -9,6 +9,9 @@ const config = require("../config");
 const { getIo } = require("../socketSetup");
 const { sendPushToUser } = require("../services/pushService");
 const presence = require("../socket/presence");
+const Story = require("../models/Story");
+const Workspace = require("../models/Workspace");
+const { isInDnd } = require("../utils/dnd");
 
 const UPLOADS_ROOT = path.resolve(__dirname, "../uploads");
 const PROTECTED_FILES = new Set(["default.jpg"]);
@@ -23,15 +26,21 @@ const processNotification = async (job) => {
     relatedUser,
   });
 
+  // Do not disturb: keep the notification, but without sound or push.
+  const user = await User.findById(recipient).select("privacy").lean();
+  const silent = isInDnd(user);
+
   try {
-    getIo().to(String(recipient)).emit("newNotification", notification);
+    getIo()
+      .to(String(recipient))
+      .emit("newNotification", { ...notification.toObject(), silent });
   } catch (err) {
     // Socket server not ready: notification is still stored for later fetch.
     console.warn("[notifications] Could not emit newNotification:", err.message);
   }
 
   // Send Web Push when user is offline or subscribed on a backgrounded device.
-  if (!presence.isOnline(String(recipient))) {
+  if (!silent && !presence.isOnline(String(recipient))) {
     await sendPushToUser(recipient, {
       title: config.appName,
       body: content,
@@ -52,13 +61,15 @@ const resolveUploadPath = (fileUrl) => {
 };
 
 const isFileStillReferenced = async (fileUrl) => {
-  const [message, user, conversation, recording] = await Promise.all([
+  const found = await Promise.all([
     Message.exists({ fileUrl }),
     User.exists({ avatar: fileUrl }),
     Conversation.exists({ groupAvatar: fileUrl }),
     Recording.exists({ fileUrl }),
+    Story.exists({ mediaUrl: fileUrl }),
+    Workspace.exists({ "emojis.url": fileUrl }),
   ]);
-  return Boolean(message || user || conversation || recording);
+  return found.some(Boolean);
 };
 
 const processFileCleanup = async (job) => {

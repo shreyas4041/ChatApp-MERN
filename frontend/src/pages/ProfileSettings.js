@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Ban, Bell, Camera, Check, ChevronRight, Laptop, LogOut, Moon, Monitor, Palette, Shield, Sun, User } from "lucide-react";
+import { Ban, Bell, Camera, Check, ChevronRight, Database, Laptop, LogOut, Moon, Monitor, Palette, Shield, Sun, User } from "lucide-react";
 import { toast } from "react-toastify";
 import DevicesPanel from "../components/Settings/DevicesPanel";
+import StatusEditor from "../components/Settings/StatusEditor";
+import AccountPanel from "../components/Settings/AccountPanel";
 import { Alert, Avatar, Button, IconButton, Input, Select, cn, PageCard, PageBody, PageHeader } from "../components/ui";
 import { updatePrivacySettings, updateUserProfile } from "../redux/actions/userActions";
 import { setAccent, setTheme } from "../redux/actions/themeActions";
@@ -21,6 +23,7 @@ const SECTIONS = [
   { value: "privacy", label: "Privacy & Alerts", icon: Shield },
   { value: "appearance", label: "Appearance", icon: Palette },
   { value: "devices", label: "Devices", icon: Laptop },
+  { value: "account", label: "Account", icon: Database },
 ];
 
 const THEME_OPTIONS = [
@@ -287,6 +290,21 @@ const PrivacyTab = () => {
     showLastSeen: user?.privacy?.showLastSeen || "everyone",
     sendReadReceipts: user?.privacy?.sendReadReceipts !== false,
   });
+  const [dnd, setDnd] = useState({
+    enabled: Boolean(user?.privacy?.dnd?.enabled),
+    start: user?.privacy?.dnd?.start || "22:00",
+    end: user?.privacy?.dnd?.end || "07:00",
+  });
+
+  const saveDnd = async (patch) => {
+    const next = { ...dnd, ...patch };
+    setDnd(next);
+    // A cleared time field is not saved until it holds a time again.
+    if (!next.start || !next.end) return;
+    setSaving(true);
+    await dispatch(updatePrivacySettings({ dnd: { ...next, tzOffset: new Date().getTimezoneOffset() } }));
+    setSaving(false);
+  };
   const [saving, setSaving] = useState(false);
   const [alertsOn, setAlertsOn] = useState(() => isDesktopNotificationsEnabled());
 
@@ -362,6 +380,29 @@ const PrivacyTab = () => {
             className="h-5 w-5 rounded border-line text-accent"
           />
         </label>
+      </section>
+
+      <section>
+        <h2 className="text-lg font-semibold text-ink">Do not disturb</h2>
+        <p className="mb-4 text-sm text-muted">
+          No message alerts during these hours. Messages still arrive, and calls still ring.
+        </p>
+        <label className="flex cursor-pointer items-center justify-between gap-4 rounded-2xl border border-line p-4">
+          <p className="font-semibold text-ink">Quiet hours</p>
+          <input
+            type="checkbox"
+            checked={dnd.enabled}
+            disabled={saving}
+            onChange={(e) => saveDnd({ enabled: e.target.checked })}
+            className="h-5 w-5 rounded border-line text-accent"
+          />
+        </label>
+        {dnd.enabled && (
+          <div className="mt-3 grid grid-cols-2 gap-4">
+            <Input label="From" name="dnd-start" type="time" value={dnd.start} onChange={(e) => saveDnd({ start: e.target.value })} />
+            <Input label="To" name="dnd-end" type="time" value={dnd.end} onChange={(e) => saveDnd({ end: e.target.value })} />
+          </div>
+        )}
       </section>
 
       <section>
@@ -450,10 +491,16 @@ const ProfileSettings = () => {
           </nav>
 
           <div className="min-w-0 flex-1 rounded-3xl border border-line p-5 sm:p-7">
-            {tab === "profile" && <ProfileTab />}
+            {tab === "profile" && (
+              <>
+                <StatusEditor />
+                <ProfileTab />
+              </>
+            )}
             {tab === "privacy" && <PrivacyTab />}
             {tab === "appearance" && <AppearanceTab />}
             {tab === "devices" && <DevicesPanel />}
+            {tab === "account" && <AccountPanel />}
           </div>
         </div>
       </PageBody>

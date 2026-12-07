@@ -26,6 +26,8 @@ import { Avatar, Button, Spinner, cn } from "../ui";
 import AddToCallModal from "./AddToCallModal";
 import DevicePickerModal from "./DevicePickerModal";
 import useCallEngine from "../../hooks/useCallEngine";
+import useNetworkQuality from "../../hooks/useNetworkQuality";
+import NetworkWarning from "./NetworkWarning";
 import { useHoldChime } from "../../utils/holdChime";
 import { clearCallStateAction, initiateCallAction } from "../../redux/actions/callActions";
 import callerRinging from "../../assets/sounds/caller_ringing.mp3";
@@ -197,6 +199,10 @@ const CallModal = () => {
   useSound(incomingRinging, incoming);
   useSound(callerRinging, active && call.isMakingCall && status === "ringing");
   useHoldChime(active && Boolean(call.onHold || call.peerOnHold));
+  const network = useNetworkQuality(active && Boolean(call.isCallInProgress), engine.getPeerConnections, {
+    kind: "call",
+    refId: call.callId,
+  });
 
   // Every new call opens full screen.
   useEffect(() => {
@@ -298,6 +304,9 @@ const CallModal = () => {
       className="fixed inset-0 z-[1500] flex flex-col items-center justify-center overflow-hidden bg-[#08080a] text-white"
     >
       {remoteAudio}
+      <div className="pointer-events-none absolute inset-x-0 top-20 z-30 flex justify-center px-3">
+        <NetworkWarning state={network} />
+      </div>
 
       {remoteVideoVisible ? (
         <MediaTag stream={remoteStream} muted className="absolute inset-0 h-full w-full bg-black object-contain" />

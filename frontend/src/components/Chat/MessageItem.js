@@ -2,8 +2,13 @@ import React, { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import DOMPurify from "dompurify";
 import {
+  BellRing,
   Check,
   CheckCheck,
+  CheckSquare,
+  MailOpen,
+  MessageSquareText,
+  Plus,
   Download,
   ExternalLink,
   Eye,
@@ -28,14 +33,18 @@ import {
   addReaction,
   closePollAction,
   deleteMessage,
-  forwardMessageAction,
+  forwardMessagesAction,
   removeReaction,
   toggleStarMessage,
   updateMessage,
   votePollAction,
 } from "../../redux/actions/chatActions";
 import { downloadFile } from "../../utils/downloadUtils";
-import { Avatar, Button, IconButton, Menu, MenuDivider, MenuItem, Modal, cn } from "../ui";
+import { Avatar, Button, IconButton, Menu, MenuDivider, MenuItem, Modal, Popover, cn } from "../ui";
+import EmojiPicker from "./EmojiPicker";
+import ReactionsModal, { ReactionGlyph } from "./ReactionsModal";
+import useCustomEmojis from "../../hooks/useCustomEmojis";
+import { renderRichText } from "../../utils/richText";
 import MediaPreviewModal from "./MediaPreviewModal";
 import ForwardMessageModal from "./ForwardMessageModal";
 import VoicePlayer from "./VoicePlayer";
@@ -54,44 +63,6 @@ const formatBytes = (bytes) => {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 };
-
-const TOKEN_PATTERN = /(https?:\/\/[^\s<]+|@[a-zA-Z0-9_.-]{2,40})/g;
-
-const RichText = ({ text, currentUsername, isOwnMessage }) =>
-  text.split(TOKEN_PATTERN).map((part, i) => {
-    if (/^https?:\/\//.test(part)) {
-      return (
-        <a
-          key={i}
-          href={part}
-          target="_blank"
-          rel="noopener noreferrer nofollow"
-          className="underline underline-offset-2"
-        >
-          {part}
-        </a>
-      );
-    }
-    if (part.startsWith("@")) {
-      const isMe = currentUsername && part.slice(1).toLowerCase() === currentUsername.toLowerCase();
-      return (
-        <span
-          key={i}
-          className={cn(
-            "rounded px-1 py-0.5 font-semibold",
-            isMe
-              ? "bg-warn/25 text-ink"
-              : isOwnMessage
-                ? "bg-white/20"
-                : "bg-accent/15 text-accent",
-          )}
-        >
-          {part}
-        </span>
-      );
-    }
-    return <React.Fragment key={i}>{part}</React.Fragment>;
-  });
 
 const LinkPreviewCard = ({ preview, isOwnMessage }) => {
   if (!preview?.url) return null;
@@ -131,6 +102,14 @@ const MessageItem = ({
   onShowReadBy,
   onReportMessage,
   onMessageContact,
+  onOpenThread,
+  onRemind,
+  onMarkUnread,
+  onStartSelect,
+  selecting = false,
+  selected = false,
+  onToggleSelect,
+  inThread = false,
 }) => {
   const dispatch = useDispatch();
   const currentUser = useSelector((state) => state.auth.user);
@@ -140,6 +119,10 @@ const MessageItem = ({
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [forwardOpen, setForwardOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [reactionsOpen, setReactionsOpen] = useState(false);
+  const rowRef = React.useRef(null);
+  const customEmojis = useCustomEmojis(activeConversation);
   const [isEditing, setIsEditing] = useState(false);
   const [editContent, setEditContent] = useState(message.content || "");
   const [lazyPreview, setLazyPreview] = useState(message.linkPreview || null);
@@ -201,22 +184,9 @@ const MessageItem = ({
     setMenuAnchor(null);
   };
 
-  const forwardTo = (conversation) => {
+  const forwardTo = (conversations) => {
     setForwardOpen(false);
-    dispatch(
-      forwardMessageAction({
-        originalMessageContent: message.content,
-        originalSenderId: message.originalSender?._id || message.sender?._id,
-        newConversationId: conversation._id,
-        type: message.type,
-        fileUrl: message.fileUrl,
-        fileName: message.fileName,
-        fileSize: message.fileSize,
-        mimeType: message.mimeType,
-        location: message.location,
-        sharedContact: message.sharedContact,
-      }),
-    );
+    dispatch(forwardMessagesAction([message], conversations));
   };
 
   const overlayDownload = (
@@ -471,11 +441,11 @@ const MessageItem = ({
         return (
           <div>
             <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">
-              <RichText
-                text={message.content || ""}
-                currentUsername={currentUser?.username}
-                isOwnMessage={isOwnMessage}
-              />
+              {renderRichText(message.content || "", {
+                currentUsername: currentUser?.username,
+                isOwn: isOwnMessage,
+                emojis: customEmojis,
+              })}
             </p>
             {lazyPreview && <LinkPreviewCard preview={lazyPreview} isOwnMessage={isOwnMessage} />}
           </div>
@@ -483,8 +453,13 @@ const MessageItem = ({
     }
   };
 
-  const reactionCounts = (message.reactions || []).reduce((acc, r) => {
-    if (r.emoji) acc[r.emoji] = (acc[r.emoji] || 0) + 1;
+  const nameOf = (user) =>
+    user?.username ||
+    activeConversation?.members?.find((m) => m._id === (user?._id || user))?.username ||
+    "Someone";
+  // emoji -> names of the people who used it
+  const reactionNames = (message.reactions || []).reduce((acc, r) => {
+    if (r.emoji) (acc[r.emoji] = acc[r.emoji] || []).push(nameOf(r.user));
     return acc;
   }, {});
 
@@ -502,17 +477,43 @@ const MessageItem = ({
   return (
     <>
       <div
+        ref={rowRef}
         data-message-id={message._id}
         className={cn(
           "group mb-1.5 flex items-end gap-2.5 rounded-2xl transition",
           isOwnMessage ? "justify-end" : "justify-start",
           highlighted && "bg-accent/15 ring-2 ring-accent/40",
+          selecting && "cursor-pointer",
+          selected && "bg-accent/10",
         )}
+        // While selecting, a click anywhere on the row only ticks it.
+        onClickCapture={
+          selecting
+            ? (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onToggleSelect?.(message);
+              }
+            : undefined
+        }
       >
+        {selecting && (
+          <input
+            type="checkbox"
+            checked={selected}
+            readOnly
+            aria-label="Select message"
+            className={cn("h-4 w-4 shrink-0 self-center", isOwnMessage && "mr-auto")}
+          />
+        )}
         {!isOwnMessage && (
           <div className="w-9 shrink-0 sm:w-10">
             {message.showAvatar !== false && (
-              <Avatar src={message.sender?.avatar} name={message.sender?.username} size={36} />
+              <Avatar
+                src={message.botName ? undefined : message.sender?.avatar}
+                name={message.botName || message.sender?.username}
+                size={36}
+              />
             )}
           </div>
         )}
@@ -530,7 +531,12 @@ const MessageItem = ({
           )}
         >
           {!isOwnMessage && isGroup && !message.isForwarded && message.showAvatar !== false && (
-            <p className="mb-1 text-xs font-semibold text-accent">{message.sender?.username}</p>
+            <p className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-accent">
+              {message.botName || message.sender?.username}
+              {message.botName && (
+                <span className="rounded bg-accent/15 px-1 text-[9px] font-bold uppercase">Bot</span>
+              )}
+            </p>
           )}
 
           {message.isForwarded && (
@@ -597,17 +603,18 @@ const MessageItem = ({
             )}
           >
             <div className="flex flex-wrap gap-1">
-              {Object.entries(reactionCounts).map(([emoji, count]) => (
+              {Object.entries(reactionNames).map(([emoji, names]) => (
                 <button
                   key={emoji}
                   onClick={() => react(emoji)}
+                  title={names.join(", ")}
                   className={cn(
                     "rounded-full px-1.5 py-1 text-xs font-medium leading-none transition",
                     isOwnMessage ? "bg-white/20 hover:bg-white/30" : "bg-surface hover:bg-line",
                     emoji === myReaction && "ring-1 ring-current",
                   )}
                 >
-                  {emoji} {count}
+                  <ReactionGlyph value={emoji} emojis={customEmojis} /> {names.length}
                 </button>
               ))}
             </div>
@@ -638,6 +645,25 @@ const MessageItem = ({
         {!isOwnMessage && optionsButton}
       </div>
 
+      {!inThread && message.replyCount > 0 && (
+        <button
+          type="button"
+          onClick={() => onOpenThread?.(message)}
+          className={cn(
+            "mb-2 flex items-center gap-2 rounded-full px-3 py-1 text-xs font-semibold text-accent hover:bg-accent/10",
+            isOwnMessage ? "ml-auto mr-0 sm:mr-12" : "ml-11 sm:ml-12",
+          )}
+        >
+          <MessageSquareText size={14} />
+          {message.replyCount} {message.replyCount === 1 ? "reply" : "replies"}
+          {message.lastReplyAt && (
+            <span className="font-normal text-muted">
+              last {new Date(message.lastReplyAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+            </span>
+          )}
+        </button>
+      )}
+
       <Menu
         open={Boolean(menuAnchor)}
         anchorEl={menuAnchor}
@@ -658,20 +684,52 @@ const MessageItem = ({
               {emoji}
             </button>
           ))}
+          <button
+            onClick={() => {
+              setMenuAnchor(null);
+              setPickerOpen(true);
+            }}
+            aria-label="More emoji"
+            className="grid h-10 w-10 place-items-center rounded-full text-muted hover:bg-elevated"
+          >
+            <Plus size={18} />
+          </button>
         </div>
         <MenuDivider />
-        <MenuItem icon={<Reply size={17} />} onClick={() => onReply?.(message)}>
-          Reply
-        </MenuItem>
+        {onReply && (
+          <MenuItem icon={<Reply size={17} />} onClick={() => onReply(message)}>
+            Reply
+          </MenuItem>
+        )}
+        {!inThread && onOpenThread && (
+          <MenuItem icon={<MessageSquareText size={17} />} onClick={() => onOpenThread(message)}>
+            Reply in thread
+          </MenuItem>
+        )}
+        {onRemind && (
+          <MenuItem icon={<BellRing size={17} />} onClick={() => onRemind(message)}>
+            Remind me…
+          </MenuItem>
+        )}
+        {!inThread && !isOwnMessage && onMarkUnread && (
+          <MenuItem icon={<MailOpen size={17} />} onClick={() => onMarkUnread(message)}>
+            Mark unread from here
+          </MenuItem>
+        )}
+        {!inThread && onStartSelect && (
+          <MenuItem icon={<CheckSquare size={17} />} onClick={() => onStartSelect(message)}>
+            Select messages
+          </MenuItem>
+        )}
         <MenuItem icon={<Star size={17} />} onClick={() => dispatch(toggleStarMessage(message._id))}>
           {isStarred ? "Unstar" : "Star message"}
         </MenuItem>
-        {(!isGroup || isAdmin) && (
+        {!inThread && (!isGroup || isAdmin) && (
           <MenuItem icon={<Pin size={17} />} onClick={() => onTogglePin?.(message._id)}>
             {isPinned ? "Unpin" : "Pin in chat"}
           </MenuItem>
         )}
-        {isOwnMessage && (
+        {isOwnMessage && onShowReadBy && (
           <MenuItem icon={<Info size={17} />} onClick={() => onShowReadBy?.(message)}>
             {isGroup ? "Read by…" : "Message info"}
           </MenuItem>
@@ -679,6 +737,11 @@ const MessageItem = ({
         <MenuItem icon={<Forward size={17} />} onClick={() => setForwardOpen(true)}>
           Forward
         </MenuItem>
+        {message.reactions?.length > 0 && (
+          <MenuItem icon={<Smile size={17} />} onClick={() => setReactionsOpen(true)}>
+            Who reacted
+          </MenuItem>
+        )}
         {myReaction && (
           <MenuItem icon={<Smile size={17} />} onClick={() => dispatch(removeReaction(message._id))}>
             Remove my reaction
@@ -695,7 +758,7 @@ const MessageItem = ({
             Edit
           </MenuItem>
         )}
-        {!isOwnMessage && (
+        {!isOwnMessage && onReportMessage && (
           <MenuItem icon={<Flag size={17} />} onClick={() => onReportMessage?.(message)}>
             Report message
           </MenuItem>
@@ -745,6 +808,31 @@ const MessageItem = ({
             : "This removes the message from your view only. Other participants still see it."}
         </p>
       </Modal>
+
+      <Popover
+        open={pickerOpen}
+        anchorEl={rowRef.current}
+        onClose={() => setPickerOpen(false)}
+        placement={isOwnMessage ? "bottom-end" : "bottom-start"}
+      >
+        <div className="w-[320px] max-w-[92vw] p-1">
+          <EmojiPicker
+            customEmojis={customEmojis}
+            onPick={(emoji) => {
+              setPickerOpen(false);
+              react(emoji);
+            }}
+          />
+        </div>
+      </Popover>
+
+      <ReactionsModal
+        open={reactionsOpen}
+        onClose={() => setReactionsOpen(false)}
+        reactions={message.reactions}
+        members={activeConversation?.members}
+        emojis={customEmojis}
+      />
 
       {forwardOpen && (
         <ForwardMessageModal open={forwardOpen} onClose={() => setForwardOpen(false)} onSelect={forwardTo} />

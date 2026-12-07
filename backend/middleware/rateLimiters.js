@@ -27,7 +27,7 @@ const createLimiter = ({ windowMs, max, message, keyPrefix }) =>
 const apiLimiter = createLimiter({
   keyPrefix: "api",
   windowMs: 15 * 60 * 1000,
-  max: 300,
+  max: 1500, // channels, threads and stories make a normal session chattier
   message: "Too many requests, please try again later.",
 });
 
@@ -41,7 +41,7 @@ const authLimiter = createLimiter({
 const uploadLimiter = createLimiter({
   keyPrefix: "upload",
   windowMs: 15 * 60 * 1000,
-  max: 20,
+  max: 100, // several files can be sent at once
   message: "Too many upload attempts, please try again later.",
 });
 
@@ -59,6 +59,14 @@ const messageMutationLimiter = createLimiter({
   message: "Too many message actions, please slow down.",
 });
 
+// Incoming webhooks have no login, so they get their own limit.
+const webhookLimiter = createLimiter({
+  keyPrefix: "webhook",
+  windowMs: 60 * 1000,
+  max: 30,
+  message: "Too many webhook requests, please slow down.",
+});
+
 const profileUpdateLimiter = createLimiter({
   keyPrefix: "profile_update",
   windowMs: 15 * 60 * 1000,
@@ -73,4 +81,5 @@ module.exports = {
   friendRequestLimiter,
   messageMutationLimiter,
   profileUpdateLimiter,
+  webhookLimiter,
 };

@@ -41,6 +41,7 @@ import {
   DELETE_MESSAGE_SUCCESS,
   MARK_CONVERSATION_AS_READ_SUCCESS,
   MARK_NOTIFICATIONS_AS_READ,
+  REMOVE_NOTIFICATION,
   REMOVE_CALL_HISTORY_ENTRY,
   SOCKET_CONVERSATION_ADDED,
   SOCKET_GROUP_DETAILS_UPDATED,
@@ -48,7 +49,15 @@ import {
   UPDATE_CONVERSATION_SUCCESS,
   USER_STATUS_TEXT_UPDATED,
   ADD_CALL_HISTORY_ENTRY,
+  HUDDLE_UPDATED,
+  THREAD_REPLY_RECEIVED,
+  THREAD_UPDATED,
+  USER_PREFERENCES_UPDATED,
+  WORKSPACE_REMOVED,
 } from "../redux/types";
+import { fetchWorkspaces } from "../redux/actions/workspaceActions";
+import { fetchStories } from "../redux/actions/storyActions";
+import { isInDnd } from "../utils/chat";
 
 let socket;
 const SOCKET_URL = process.env.REACT_APP_SOCKET_URL || "http://localhost:8080";
@@ -85,13 +94,19 @@ export const initializeSocket = (dispatch, userId) => {
     // created by someone else): refresh the list so it shows up.
     if (!conv) dispatch(fetchConversations());
 
+    const mentionsMe = (message.mentions || []).some((m) => (m?._id || m) === myId);
+    const level = conv?.notifyLevel || (conv?.isChannel ? "mentions" : "all");
     if (
-      message.sender?._id !== myId &&
-      !conv?.isMuted &&
+      (message.sender?._id !== myId || message.botName) &&
+      level !== "off" &&
+      (mentionsMe || (level === "all" && !conv?.isMuted)) &&
+      !isInDnd(state.auth.user) &&
       (document.hidden || activeId !== message.conversation?._id)
     ) {
       const senderName = message.sender?.username || "New message";
-      const title = conv?.isGroupChat ? `${senderName} in ${conv.name}` : senderName;
+      const title = conv?.isGroupChat
+        ? `${message.botName || senderName} in ${conv.isChannel ? "#" : ""}${conv.name}`
+        : senderName;
       const body = message.content || `[${message.type || "attachment"}]`;
       showDesktopNotification(title, body);
     }
@@ -177,6 +192,9 @@ export const initializeSocket = (dispatch, userId) => {
   });
 
   socket.on("userStatusUpdated", ({ userId: statusUserId, status }) => {
+    if (statusUserId === store.getState().auth.user?._id) {
+      dispatch({ type: USER_PREFERENCES_UPDATED, payload: { status } });
+    }
     dispatch({
       type: USER_STATUS_TEXT_UPDATED,
       payload: { userId: statusUserId, status },
@@ -207,8 +225,27 @@ export const initializeSocket = (dispatch, userId) => {
     dispatch(fetchNotifications());
   });
 
+  socket.on("threadReply", (payload) => {
+    dispatch({ type: THREAD_REPLY_RECEIVED, payload });
+  });
+  socket.on("threadUpdated", (payload) => {
+    dispatch({ type: THREAD_UPDATED, payload });
+  });
+  socket.on("workspaceUpdated", () => dispatch(fetchWorkspaces()));
+  socket.on("workspaceRemoved", ({ workspaceId }) => {
+    dispatch({ type: WORKSPACE_REMOVED, payload: workspaceId });
+  });
+  socket.on("huddleUpdated", (payload) => {
+    dispatch({ type: HUDDLE_UPDATED, payload });
+  });
+  socket.on("storiesUpdated", () => dispatch(fetchStories()));
+
   socket.on("newNotification", (notification) => {
     dispatch(addNotification(notification));
+  });
+
+  socket.on("notificationRemoved", ({ notificationId }) => {
+    dispatch({ type: REMOVE_NOTIFICATION, payload: { notificationId } });
   });
 
   socket.on("conversationCleared", ({ conversationId }) => {
@@ -278,6 +315,7 @@ export const initializeSocket = (dispatch, userId) => {
   });
 
   socket.on("groupCallStarted", (payload) => {
+    const quiet = isInDnd(store.getState().auth.user);
     toast.info(
       `${payload.caller?.username || "Someone"} started a ${payload.callType || "video"} call in "${payload.conversationName}"`,
       {
@@ -287,7 +325,7 @@ export const initializeSocket = (dispatch, userId) => {
         },
       },
     );
-    showDesktopNotification(
+    if (!quiet) showDesktopNotification(
       `Group call in ${payload.conversationName}`,
       `${payload.caller?.username || "Someone"} started a call. Click to join.`,
       () => window.location.assign(`/meet/${payload.code}`),
@@ -465,15 +503,16 @@ export const joinConversationSocket = (conversationId) => {
   if (socket) socket.emit("joinConversation", conversationId);
 };
 
-// Returns true when the message was handed to the socket.
-export const sendMessageSocket = (messageData) => {
-  if (socket && socket.connected) {
-    socket.emit("sendMessage", messageData);
-    return true;
+// `done` is told whether the server accepted the message.
+export const sendMessageSocket = (messageData, done = () => {}) => {
+  if (!socket || !socket.connected) {
+    done({ ok: false, error: "You are offline." });
+    return false;
   }
-  console.error("Socket not connected. Cannot send message.");
-  toast.error("You are offline. Message not sent.");
-  return false;
+  socket.timeout(15000).emit("sendMessage", messageData, (timedOut, result) =>
+    done(timedOut ? { ok: false, error: "The server did not answer." } : result),
+  );
+  return true;
 };
 
 export const sendTypingSignalSocket = (conversationId, isTyping) => {

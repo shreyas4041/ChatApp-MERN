@@ -131,31 +131,36 @@ const registerChatHandlers = (_io, socket) => {
     if (typeof conversationId === "string") socket.leave(conversationId);
   });
 
-  socket.on("sendMessage", async (data = {}) => {
+  // With an ack the sender learns the outcome, so a failed message can be retried.
+  socket.on("sendMessage", async (data = {}, ack) => {
+    const reject = (message) =>
+      typeof ack === "function" ? ack({ ok: false, error: message }) : fail(message);
     try {
-      if (!allowSend()) return fail("You are sending messages too fast.");
+      if (!allowSend()) return reject("You are sending messages too fast.");
 
       const { type, extraFields, error } = buildTypeFields(data);
-      if (error) return fail(error);
+      if (error) return reject(error);
 
       const content = typeof data.content === "string" ? data.content : "";
       if ((type === "text" || type === "sticker") && !content.trim()) {
-        return fail("Missing required message data.");
+        return reject("Missing required message data.");
       }
-      if (content.length > MAX_CONTENT_LENGTH) return fail("Message is too long.");
+      if (content.length > MAX_CONTENT_LENGTH) return reject("Message is too long.");
 
-      await createAndBroadcastMessage({
+      const sent = await createAndBroadcastMessage({
         senderId: userId,
         conversationId: data.conversationId,
         fields: {
           content,
           type,
           replyTo: data.replyTo,
+          threadRoot: data.threadRoot,
           ...extraFields,
         },
       });
+      if (typeof ack === "function") ack({ ok: true, messageId: String(sent._id) });
     } catch (err) {
-      fail(err.statusCode ? err.message : "Failed to send message");
+      reject(err.statusCode ? err.message : "Failed to send message");
     }
   });
 

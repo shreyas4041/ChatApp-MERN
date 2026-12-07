@@ -21,6 +21,10 @@ const recordingRoutes = require("./routes/recordingRoutes");
 const adminRoutes = require("./routes/adminRoutes");
 const reportRoutes = require("./routes/reportRoutes");
 const eventRoutes = require("./routes/eventRoutes");
+const channelRoutes = require("./routes/channelRoutes");
+const workspaceRoutes = require("./routes/workspaceRoutes");
+const storyRoutes = require("./routes/storyRoutes");
+const hookRoutes = require("./routes/hookRoutes");
 const { sanitizeRequest } = require("./middleware/requestSanitizer");
 const {
   securityAuditLogger,
@@ -121,6 +125,10 @@ app.use("/api/recordings", recordingRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/reports", reportRoutes);
 app.use("/api/events", eventRoutes);
+app.use("/api/channels", channelRoutes);
+app.use("/api/workspaces", workspaceRoutes);
+app.use("/api/stories", storyRoutes);
+app.use("/api/hooks", hookRoutes);
 app.use(notFoundHandler);
 app.use(errorHandler);
 

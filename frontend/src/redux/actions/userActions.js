@@ -15,7 +15,12 @@ import {
   SEARCH_PEOPLE_SUCCESS,
   SEARCH_PEOPLE_FAIL,
   USER_PRIVACY_UPDATED,
+  USER_PREFERENCES_UPDATED,
+  SUGGESTIONS_SUCCESS,
+  LOGOUT,
 } from "../types";
+import { attempt } from "./request";
+import { saveBlob } from "../../utils/chat";
 import { fetchConversations } from "./chatActions";
 
 export const getAllUsers =
@@ -149,4 +154,46 @@ export const updatePrivacySettings = (privacy) => async (dispatch) => {
     toast.error(err.response?.data?.message || "Could not update privacy settings.");
     return null;
   }
+};
+
+export const updateStatusMessage = (status) => async (dispatch) => {
+  const data = await attempt(async () => (await api.put("/users/status", status)).data, "Could not save your status.");
+  if (!data) return false;
+  dispatch({ type: USER_PREFERENCES_UPDATED, payload: { status: data.status } });
+  toast.success(status.text || status.emoji ? "Status saved." : "Status cleared.");
+  return true;
+};
+
+export const updateChatPreferences = (preferences) => async (dispatch) => {
+  const data = await attempt(async () => (await api.put("/users/preferences", preferences)).data);
+  if (data) dispatch({ type: USER_PREFERENCES_UPDATED, payload: data });
+  return data;
+};
+
+export const fetchSuggestions = () => async (dispatch) => {
+  try {
+    const { data } = await api.get("/users/suggestions");
+    dispatch({ type: SUGGESTIONS_SUCCESS, payload: data });
+  } catch {
+    /* the section is simply hidden */
+  }
+};
+
+export const exportMyData = () => async () => {
+  const blob = await attempt(
+    async () => (await api.get("/users/me/export", { responseType: "blob" })).data,
+    "Could not download your data.",
+  );
+  if (blob) saveBlob(blob, "vynora-my-data.json");
+};
+
+export const deleteMyAccount = (password) => async (dispatch) => {
+  const data = await attempt(
+    async () => (await api.delete("/users/me", { data: { password } })).data,
+    "Could not delete your account.",
+  );
+  if (!data) return false;
+  dispatch({ type: LOGOUT });
+  toast.success("Your account has been deleted.");
+  return true;
 };

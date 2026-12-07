@@ -20,6 +20,11 @@ const {
   cancelScheduledMessage,
   getLinkPreview,
   searchGifsAndStickers,
+  getThread,
+  getActivity,
+  createReminder,
+  listReminders,
+  cancelReminder,
 } = wrapController(messageController);
 const router = express.Router();
 
@@ -27,6 +32,10 @@ router.get("/search", protect, searchAllMessages);
 router.get("/starred", protect, getStarredMessages);
 router.get("/link-preview", protect, getLinkPreview);
 router.get("/gifs", protect, searchGifsAndStickers);
+router.get("/activity", protect, getActivity);
+router.get("/reminders", protect, listReminders);
+router.post("/reminders", protect, messageMutationLimiter, createReminder);
+router.delete("/reminders/:reminderId", protect, messageMutationLimiter, cancelReminder);
 router.post("/poll", protect, messageMutationLimiter, createPoll);
 router.post("/scheduled", protect, messageMutationLimiter, scheduleMessage);
 router.get("/scheduled", protect, listScheduledMessages);
@@ -36,6 +45,7 @@ router
   .route("/:messageId")
   .delete(protect, messageMutationLimiter, deleteMessage)
   .put(protect, messageMutationLimiter, updateMessage);
+router.get("/:messageId/thread", protect, getThread);
 router.post("/:messageId/reaction", protect, messageMutationLimiter, addReaction);
 router.delete("/:messageId/reaction", protect, messageMutationLimiter, removeReaction);
 router.post("/:messageId/star", protect, messageMutationLimiter, toggleStarMessage);

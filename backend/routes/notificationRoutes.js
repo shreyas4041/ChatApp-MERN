@@ -6,6 +6,7 @@ const {
   getNotifications,
   markAsRead,
   deleteAllNotifications,
+  deleteNotification,
   getVapidPublicKey,
   subscribePush,
   unsubscribePush,
@@ -19,5 +20,6 @@ router.delete("/push-subscribe", protect, unsubscribePush);
 
 router.put("/mark-as-read/:notificationId?", protect, markAsRead);
 router.delete("/delete-all", protect, deleteAllNotifications);
+router.delete("/:notificationId", protect, deleteNotification);
 
 module.exports = router;

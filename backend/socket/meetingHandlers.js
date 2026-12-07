@@ -2,6 +2,13 @@ const crypto = require("crypto");
 const Meeting = require("../models/Meeting");
 const rooms = require("./meetingRooms");
 const { idOf } = require("../utils/conversationService");
+const Conversation = require("../models/Conversation");
+const {
+  rollRecurringMeeting,
+  recordJoin,
+  closeAttendance,
+  announceHuddle,
+} = require("../services/meetingService");
 
 const EARLY_JOIN_MS = 15 * 60 * 1000; // guests may join 15 min before the start
 const ALLOWED_MEETING_REACTIONS = ["👍", "❤️", "😂", "👏", "🎉", "😮"];
@@ -13,6 +20,18 @@ const publicProfile = (user) => ({
   firstName: user.firstName,
   lastName: user.lastName,
 });
+
+// One pen line: points are 0..1 so it looks the same on every screen size.
+const cleanStroke = (data) => {
+  const { points, color, width } = data || {};
+  if (!Array.isArray(points) || points.length < 1 || points.length > 300) return null;
+  const inRange = (n) => Number.isFinite(n) && n >= 0 && n <= 1;
+  if (!points.every((p) => Array.isArray(p) && inRange(p[0]) && inRange(p[1]))) return null;
+  if (!/^#[0-9a-fA-F]{6}$/.test(color)) return null;
+  const size = Number(width);
+  if (!Number.isFinite(size) || size < 1 || size > 40) return null;
+  return { points: points.map((p) => [p[0], p[1]]), color, width: size };
+};
 
 const CODE_PATTERN = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/;
 const cleanMedia = (media = {}) => ({
@@ -61,10 +80,15 @@ const registerMeetingHandlers = (io, socket) => {
     socket.leave(rooms.roomName(code));
     socket.to(rooms.roomName(code)).emit("meeting:participant-left", { userId });
 
-    if (remaining === 0) {
-      try {
-        const meeting = await Meeting.findOne({ code });
-        if (meeting && meeting.status === "live") {
+    try {
+      await closeAttendance(code, userId);
+      const meeting = await Meeting.findOne({ code });
+      if (remaining === 0 && meeting && meeting.status === "live") {
+        // Repeating meetings move on once this occurrence has been held.
+        const due = meeting.scheduledFor && meeting.scheduledFor.getTime() - Date.now() <= EARLY_JOIN_MS;
+        if (due && (await rollRecurringMeeting(meeting))) {
+          rooms.closeRoom(code);
+        } else {
           meeting.status = meeting.scheduledFor ? "scheduled" : "ended";
           if (meeting.status === "ended") {
             meeting.endedAt = new Date();
@@ -72,9 +96,10 @@ const registerMeetingHandlers = (io, socket) => {
           }
           await meeting.save();
         }
-      } catch (err) {
-        console.error("meeting cleanup failed:", err.message);
       }
+      await announceHuddle(meeting);
+    } catch (err) {
+      console.error("meeting cleanup failed:", err.message);
     }
   };
 
@@ -95,6 +120,11 @@ const registerMeetingHandlers = (io, socket) => {
       if (!meeting) return reply({ ok: false, error: "Meeting not found." });
       if (meeting.status === "cancelled") return reply({ ok: false, error: "This meeting was cancelled." });
       if (meeting.status === "ended") return reply({ ok: false, error: "This meeting has ended." });
+
+      // A huddle belongs to its channel, so only members may join it.
+      if (meeting.isHuddle && !(await Conversation.exists({ _id: meeting.conversation, members: userId }))) {
+        return reply({ ok: false, error: "Only members of this channel can join the huddle." });
+      }
 
       const isHost = idOf(meeting.host) === userId;
       if (
@@ -168,8 +198,12 @@ const registerMeetingHandlers = (io, socket) => {
         media: entry.media,
       });
 
+      if (!alreadyHere) await recordJoin(meeting._id, socket.user);
+      await announceHuddle(meeting);
+
       reply({
         ok: true,
+        whiteboard: rooms.getWhiteboard(code),
         waiting: false,
         you: entry.user,
         isHost,
@@ -309,6 +343,22 @@ const registerMeetingHandlers = (io, socket) => {
     io.sockets.sockets.get(entry.socketId)?.leave(rooms.roomName(currentCode));
     rooms.removeParticipant(currentCode, data.userId);
     io.to(rooms.roomName(currentCode)).emit("meeting:participant-left", { userId: data.userId });
+    await closeAttendance(currentCode, data.userId);
+  });
+
+  // ----- Shared whiteboard -----
+  socket.on("meeting:board-stroke", (data) => {
+    if (!currentCode) return;
+    const stroke = cleanStroke(data);
+    if (!stroke) return;
+    rooms.appendStroke(currentCode, stroke);
+    socket.to(rooms.roomName(currentCode)).emit("meeting:board-stroke", stroke);
+  });
+
+  socket.on("meeting:board-clear", () => {
+    if (!currentCode) return;
+    rooms.clearWhiteboard(currentCode);
+    io.to(rooms.roomName(currentCode)).emit("meeting:board-clear");
   });
 
   socket.on("meeting:leave", () => leave());

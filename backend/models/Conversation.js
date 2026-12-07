@@ -24,9 +24,18 @@ const userSettingsSchema = new mongoose.Schema(
     clearedBefore: { type: Date, default: null },
     category: {
       type: String,
-      enum: ["personal", "work", "news", "friends"],
+      trim: true,
+      maxlength: 40,
       default: "personal",
     },
+    wallpaper: {
+      type: String,
+      maxlength: 40,
+      default: "",
+    },
+    // "" means the default for this kind of chat (channels: mentions only).
+    notifyLevel: { type: String, enum: ["", "all", "mentions", "off"], default: "" },
+    markedUnreadFrom: { type: Date, default: null },
   },
   { _id: false },
 );
@@ -39,10 +48,28 @@ const conversationSchema = new mongoose.Schema(
       trim: true,
       maxlength: 50,
     },
+    description: {
+      type: String,
+      trim: true,
+      maxlength: 500,
+      default: "",
+    },
+    rules: {
+      type: String,
+      trim: true,
+      maxlength: 1000,
+      default: "",
+    },
     isGroupChat: {
       type: Boolean,
       default: false,
     },
+    // A channel is a group chat with a unique name that people can browse.
+    isChannel: { type: Boolean, default: false },
+    visibility: { type: String, enum: ["public", "private"], default: "private" },
+    workspace: { type: mongoose.Schema.Types.ObjectId, ref: "Workspace", default: null },
+    topic: { type: String, trim: true, maxlength: 200, default: "" },
+    archivedAt: { type: Date, default: null },
     members: [
       {
         type: mongoose.Schema.Types.ObjectId,
@@ -106,5 +133,9 @@ const conversationSchema = new mongoose.Schema(
 );
 
 conversationSchema.index({ members: 1, updatedAt: -1 });
+conversationSchema.index(
+  { workspace: 1, name: 1 },
+  { unique: true, partialFilterExpression: { isChannel: true } },
+);
 
 module.exports = mongoose.model("Conversation", conversationSchema);

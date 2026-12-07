@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { BrandMark } from "./BrandLogo";
 import NotificationList from "./NotificationList";
+import QuickSwitcher from "./QuickSwitcher";
 import { logout } from "../../redux/actions/authActions";
 import { toggleTheme } from "../../redux/actions/themeActions";
 import { useBreakpoints } from "../../hooks/useMediaQuery";
@@ -32,6 +33,24 @@ const NAV_ITEMS = [
   { labelKey: "nav.meet", path: "/meetings", icon: Video },
   { labelKey: "nav.people", path: "/contacts", icon: Users },
 ];
+
+// One entry of the dark side rail: icon over a small label.
+const RailItem = ({ label, icon: Icon, selected, badge, onClick }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    aria-label={label}
+    className={cn(
+      "flex w-[68px] flex-col items-center gap-1.5 rounded-2xl py-2.5 text-[11px] font-medium transition",
+      selected ? "bg-white/10 text-white" : "text-white/45 hover:bg-white/5 hover:text-white/80",
+    )}
+  >
+    <Indicator count={badge}>
+      <Icon size={20} strokeWidth={selected ? 2.4 : 2} />
+    </Indicator>
+    {label}
+  </button>
+);
 
 const AppShell = () => {
   const dispatch = useDispatch();
@@ -132,24 +151,6 @@ const AppShell = () => {
         {t("nav.logout")}
       </MenuItem>
     </Menu>
-  );
-
-  // One entry of the dark side rail: icon over a small label.
-  const RailItem = ({ label, icon: Icon, selected, badge, onClick }) => (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-label={label}
-      className={cn(
-        "flex w-[68px] flex-col items-center gap-1.5 rounded-2xl py-2.5 text-[11px] font-medium transition",
-        selected ? "bg-white/10 text-white" : "text-white/45 hover:bg-white/5 hover:text-white/80",
-      )}
-    >
-      <Indicator count={badge}>
-        <Icon size={20} strokeWidth={selected ? 2.4 : 2} />
-      </Indicator>
-      {label}
-    </button>
   );
 
   return (
@@ -304,12 +305,13 @@ const AppShell = () => {
       )}
 
       {accountMenu}
+      <QuickSwitcher />
 
       <NotificationList
         open={Boolean(notificationAnchor)}
         anchorEl={notificationAnchor}
         onClose={() => setNotificationAnchor(null)}
-        placement={isDesktop ? "right-end" : "top-end"}
+        placement={isDesktop ? "right-start" : "top-end"}
       />
     </div>
     </div>

@@ -2,7 +2,19 @@ import React, { useEffect, useMemo, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
-import { CalendarClock, Check, Copy, Hash, Trash2, Video } from "lucide-react";
+import { formatDistanceToNowStrict } from "date-fns";
+import {
+  CalendarClock,
+  Check,
+  ClipboardList,
+  Copy,
+  Hash,
+  MoreVertical,
+  Repeat,
+  Trash2,
+  Video,
+} from "lucide-react";
+import AttendanceModal from "../components/Meeting/AttendanceModal";
 import {
   cancelMeeting,
   createMeeting,
@@ -10,7 +22,26 @@ import {
   getMeetingByCode,
 } from "../redux/actions/meetingActions";
 import { fetchFriends } from "../redux/actions/friendRequestActions";
-import { Alert, Avatar, Button, Chip, EmptyState, Input, Modal, Spinner, Tabs, cn, PageCard, PageBody, PageHeader } from "../components/ui";
+import {
+  Alert,
+  Avatar,
+  Button,
+  Chip,
+  ConfirmDialog,
+  EmptyState,
+  IconButton,
+  Input,
+  Menu,
+  MenuItem,
+  Modal,
+  PageBody,
+  PageCard,
+  PageHeader,
+  Select,
+  Spinner,
+  Tabs,
+  cn,
+} from "../components/ui";
 
 const meetingLink = (code) => `${window.location.origin}/meet/${code}`;
 
@@ -30,55 +61,165 @@ const formatWhen = (meeting) => {
   return new Date(meeting.scheduledFor).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 };
 
+const timeOf = (meeting) => meeting.scheduledFor || meeting.startedAt;
+
+const dayLabel = (iso) => {
+  if (!iso) return "Instant meetings";
+  const date = new Date(iso);
+  const sameDay = (offset) => {
+    const other = new Date();
+    other.setDate(other.getDate() + offset);
+    return date.toDateString() === other.toDateString();
+  };
+  if (sameDay(0)) return "Today";
+  if (sameDay(1)) return "Tomorrow";
+  if (sameDay(-1)) return "Yesterday";
+  return date.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short" });
+};
+
 // datetime-local wants "YYYY-MM-DDTHH:mm" in LOCAL time.
 const toLocalInput = (date) => {
   const pad = (n) => String(n).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 };
 
-const MeetingCard = ({ meeting, past, onJoin, onCancel }) => (
-  <li className="flex flex-col gap-3 rounded-3xl bg-elevated p-4 sm:flex-row sm:items-center">
-    <span
+const REPEAT_LABEL = { daily: "Every day", weekly: "Every week" };
+
+const hasAttendance = (meeting, past) =>
+  (past || meeting.status === "live" || meeting.recurrence !== "none") && meeting.status !== "cancelled";
+
+// Small overlapping faces: the host first, then the people invited.
+const Faces = ({ people }) => (
+  <span className="flex shrink-0 -space-x-1.5">
+    {people.slice(0, 4).map((person, index) => (
+      <Avatar
+        key={person?._id || index}
+        src={person?.avatar}
+        name={person?.username}
+        size={22}
+        round
+        className="rounded-full ring-2 ring-surface"
+      />
+    ))}
+    {people.length > 4 && (
+      <span className="relative grid h-[22px] w-[22px] place-items-center rounded-full bg-elevated text-[10px] font-bold text-muted ring-2 ring-surface">
+        +{people.length - 4}
+      </span>
+    )}
+  </span>
+);
+
+const MeetingRow = ({ meeting, past, onJoin, onMenu, onAttendance }) => {
+  const when = timeOf(meeting);
+  const live = meeting.status === "live";
+  const cancelled = meeting.status === "cancelled";
+  const upcomingAt = !past && !live && when && new Date(when) > new Date();
+  const people = [meeting.host, ...(meeting.invitees || [])].filter(Boolean);
+
+  return (
+    <li
       className={cn(
-        "grid h-12 w-12 shrink-0 place-items-center rounded-2xl",
-        meeting.status === "live" ? "bg-success/15 text-success" : "bg-accent/10 text-accent",
+        "flex items-center gap-3 rounded-2xl border bg-surface p-3 transition hover:shadow-soft sm:gap-4 sm:p-4",
+        live ? "border-success/40" : "border-line",
       )}
     >
-      {meeting.scheduledFor ? <CalendarClock size={22} /> : <Video size={22} />}
-    </span>
-
-    <div className="min-w-0 flex-1">
-      <div className="flex flex-wrap items-center gap-2">
-        <h3 className="truncate font-semibold text-ink">{meeting.title}</h3>
-        {meeting.status === "live" && <Chip className="!h-5 !bg-success/15 !px-2 text-[11px] !text-success">Live · {meeting.participantCount}</Chip>}
-        {meeting.status === "cancelled" && <Chip className="!h-5 !px-2 text-[11px]">Cancelled</Chip>}
-        {meeting.isHost && <Chip tone="accent" className="!h-5 !px-2 text-[11px]">Host</Chip>}
-      </div>
-      <p className="truncate text-sm text-muted">{formatWhen(meeting)}</p>
-      <p className="mt-0.5 flex items-center gap-1.5 text-xs text-faint">
-        <Avatar src={meeting.host?.avatar} name={meeting.host?.username} size={16} />
-        {meeting.isHost ? "You" : meeting.host?.username}
-        {meeting.invitees?.length > 0 && ` · ${meeting.invitees.length} invited`}
-        <span className="font-mono">· {meeting.code}</span>
-      </p>
-    </div>
-
-    {!past && (
-      <div className="flex shrink-0 items-center gap-2">
-        <Button size="sm" variant="ghost" onClick={() => copyLink(meeting.code)} startIcon={<Copy size={14} />}>
-          Link
-        </Button>
-        {meeting.isHost && meeting.status !== "live" && (
-          <Button size="sm" variant="danger-soft" onClick={() => onCancel(meeting)} startIcon={<Trash2 size={14} />}>
-            Cancel
-          </Button>
+      {/* Time block */}
+      <div
+        className={cn(
+          "grid w-14 shrink-0 place-items-center self-stretch rounded-xl py-2 text-center sm:w-20",
+          live ? "bg-success/15 text-success" : "bg-accent/10 text-accent",
         )}
-        <Button size="sm" onClick={() => onJoin(meeting.code)}>
-          {meeting.isHost && meeting.status !== "live" ? "Start" : "Join"}
-        </Button>
+      >
+        {when ? (
+          <span className="text-sm font-extrabold leading-tight sm:text-base">
+            {new Date(when).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+          </span>
+        ) : (
+          <Video size={20} />
+        )}
+        {live && <span className="text-[10px] font-bold uppercase">Live</span>}
       </div>
+
+      <div className="min-w-0 flex-1">
+        <h3 className={cn("truncate font-semibold", cancelled ? "text-muted line-through" : "text-ink")}>
+          {meeting.title}
+        </h3>
+        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+          <Faces people={people} />
+          <span>{meeting.isHost ? "You are the host" : `Hosted by ${meeting.host?.username}`}</span>
+          {meeting.invitees?.length > 0 && <span className="hidden text-faint sm:inline">· {meeting.invitees.length} invited</span>}
+          <span className="hidden font-mono text-faint md:inline">· {meeting.code}</span>
+        </div>
+        {(live || cancelled || upcomingAt || REPEAT_LABEL[meeting.recurrence]) && (
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            {live && (
+              <Chip className="!h-5 !bg-success/15 !px-2 text-[11px] !text-success">
+                {meeting.participantCount} in the room
+              </Chip>
+            )}
+            {cancelled && <Chip className="!h-5 !px-2 text-[11px]">Cancelled</Chip>}
+            {upcomingAt && (
+              <Chip className="!h-5 !px-2 text-[11px]">
+                {formatDistanceToNowStrict(new Date(when), { addSuffix: true })}
+              </Chip>
+            )}
+            {REPEAT_LABEL[meeting.recurrence] && (
+              <Chip className="!h-5 !px-2 text-[11px]">
+                <Repeat size={11} className="mr-1 inline" />
+                {REPEAT_LABEL[meeting.recurrence]}
+              </Chip>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className="flex shrink-0 items-center gap-1">
+        {past ? (
+          !cancelled && (
+            <Button size="sm" variant="outline" onClick={() => onAttendance(meeting)} startIcon={<ClipboardList size={14} />}>
+              Attendance
+            </Button>
+          )
+        ) : (
+          <>
+            <Button size="sm" onClick={() => onJoin(meeting.code)}>
+              {meeting.isHost && !live ? "Start" : "Join"}
+            </Button>
+            <IconButton size="sm" label={`More options for ${meeting.title}`} onClick={(e) => onMenu(e.currentTarget, meeting)}>
+              <MoreVertical size={17} />
+            </IconButton>
+          </>
+        )}
+      </div>
+    </li>
+  );
+};
+
+const ActionTile = ({ icon, title, hint, primary, ...rest }) => (
+  <button
+    type="button"
+    className={cn(
+      "flex flex-col items-center gap-2 rounded-3xl p-3 text-center transition sm:flex-row sm:gap-3 sm:p-4 sm:text-left",
+      "disabled:opacity-60",
+      primary
+        ? "bg-accent text-on-accent shadow-soft hover:brightness-110"
+        : "bg-elevated hover:brightness-95 dark:hover:brightness-110",
     )}
-  </li>
+    {...rest}
+  >
+    <span
+      className={cn(
+        "grid h-11 w-11 shrink-0 place-items-center rounded-2xl",
+        primary ? "bg-on-accent/15" : "bg-surface text-accent",
+      )}
+    >
+      {icon}
+    </span>
+    <span className="min-w-0">
+      <span className={cn("block text-sm font-semibold sm:text-base", !primary && "text-ink")}>{title}</span>
+      <span className={cn("hidden text-xs sm:block", primary ? "opacity-80" : "text-muted")}>{hint}</span>
+    </span>
+  </button>
 );
 
 const MeetingsPage = () => {
@@ -91,6 +232,8 @@ const MeetingsPage = () => {
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [joinOpen, setJoinOpen] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [menu, setMenu] = useState(null); // { anchor, meeting }
+  const [confirm, setConfirm] = useState(null);
 
   // schedule form
   const [title, setTitle] = useState("");
@@ -99,6 +242,8 @@ const MeetingsPage = () => {
   const [waitingRoomEnabled, setWaitingRoomEnabled] = useState(false);
   const [formError, setFormError] = useState("");
   const [created, setCreated] = useState(null);
+  const [recurrence, setRecurrence] = useState("none");
+  const [attendanceFor, setAttendanceFor] = useState(null);
 
   // join form
   const [joinCode, setJoinCode] = useState("");
@@ -129,6 +274,7 @@ const MeetingsPage = () => {
     setInvitees([]);
     setFormError("");
     setCreated(null);
+    setRecurrence("none");
     setScheduleOpen(true);
   };
 
@@ -144,6 +290,7 @@ const MeetingsPage = () => {
         scheduledFor: date.toISOString(),
         inviteeIds: invitees,
         waitingRoomEnabled,
+        recurrence,
       }),
     );
     setCreating(false);
@@ -163,98 +310,119 @@ const MeetingsPage = () => {
     navigate(`/meet/${meeting.code}`);
   };
 
-  const confirmCancel = (meeting) => {
-    if (window.confirm(`Cancel "${meeting.title}"? Invited people will be notified.`)) {
-      dispatch(cancelMeeting(meeting.code));
-    }
+  const askCancel = (meeting) => {
+    const series = meeting.recurrence && meeting.recurrence !== "none" ? " All future repeats are cancelled too." : "";
+    setConfirm({
+      title: `Cancel "${meeting.title}"?`,
+      message: `Invited people will be notified.${series}`,
+      label: "Cancel meeting",
+      run: () => dispatch(cancelMeeting(meeting.code)),
+    });
   };
 
   const list = tab === "upcoming" ? upcoming : past;
-  const sorted = useMemo(() => list, [list]);
+
+  // Group the list by day, keeping the order the list already has.
+  const groups = useMemo(() => {
+    const result = [];
+    list.forEach((meeting) => {
+      const label = dayLabel(timeOf(meeting));
+      const group = result.find((item) => item.label === label);
+      if (group) group.meetings.push(meeting);
+      else result.push({ label, meetings: [meeting] });
+    });
+    return result;
+  }, [list]);
 
   return (
     <PageCard>
       <PageBody>
         <PageHeader title="Meetings" subtitle="Video meetings for up to 6 people. Share the link to invite anyone." />
 
-        <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <button
+        <div className="mb-6 grid grid-cols-3 gap-2 sm:gap-3">
+          <ActionTile
+            primary
+            icon={creating ? <Spinner size={20} /> : <Video size={22} />}
+            title="New meeting"
+            hint="Start one right now"
             onClick={startInstant}
             disabled={creating}
-            className="flex items-center gap-3 rounded-3xl bg-accent p-4 text-left text-on-accent shadow-soft transition hover:brightness-110 disabled:opacity-60"
-          >
-            <span className="grid h-11 w-11 place-items-center rounded-xl bg-on-accent/15">
-              {creating ? <Spinner size={20} /> : <Video size={22} />}
-            </span>
-            <span>
-              <span className="block font-semibold">New meeting</span>
-              <span className="block text-xs opacity-80">Start one right now</span>
-            </span>
-          </button>
-          <button
+          />
+          <ActionTile
+            icon={<CalendarClock size={22} />}
+            title="Schedule"
+            hint="Pick a time, invite friends"
             onClick={openSchedule}
-            className="flex items-center gap-3 rounded-3xl bg-elevated p-4 text-left transition hover:brightness-95 dark:hover:brightness-110"
-          >
-            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-surface text-accent">
-              <CalendarClock size={22} />
-            </span>
-            <span>
-              <span className="block font-semibold text-ink">Schedule</span>
-              <span className="block text-xs text-muted">Pick a time, invite friends</span>
-            </span>
-          </button>
-          <button
+          />
+          <ActionTile
+            icon={<Hash size={22} />}
+            title="Join with code"
+            hint="Paste a code or link"
             onClick={() => {
               setJoinCode("");
               setJoinError("");
               setJoinOpen(true);
             }}
-            className="flex items-center gap-3 rounded-3xl bg-elevated p-4 text-left transition hover:brightness-95 dark:hover:brightness-110"
-          >
-            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-surface text-accent">
-              <Hash size={22} />
-            </span>
-            <span>
-              <span className="block font-semibold text-ink">Join with code</span>
-              <span className="block text-xs text-muted">Paste a code or link</span>
-            </span>
-          </button>
+          />
         </div>
 
-        <div>
-          <Tabs
-            value={tab}
-            onChange={setTab}
-            tabs={[
-              { value: "upcoming", label: "Upcoming" },
-              { value: "past", label: "Past" },
-            ]}
-          />
-          <div className="pt-4">
-            {loading && sorted.length === 0 ? (
-              <div className="grid place-items-center py-12 text-accent">
-                <Spinner size={26} />
-              </div>
-            ) : sorted.length === 0 ? (
-              <EmptyState icon={<Video size={24} />} title={tab === "upcoming" ? "No upcoming meetings" : "No past meetings"}>
-                {tab === "upcoming" ? "Start a meeting now or schedule one for later." : "Meetings you attend will appear here."}
-              </EmptyState>
-            ) : (
-              <ul className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-                {sorted.map((meeting) => (
-                  <MeetingCard
-                    key={meeting._id}
-                    meeting={meeting}
-                    past={tab === "past"}
-                    onJoin={(code) => navigate(`/meet/${code}`)}
-                    onCancel={confirmCancel}
-                  />
-                ))}
-              </ul>
-            )}
-          </div>
+        <Tabs
+          value={tab}
+          onChange={setTab}
+          tabs={[
+            { value: "upcoming", label: "Upcoming" },
+            { value: "past", label: "Past" },
+          ]}
+        />
+
+        <div className="pt-2">
+          {loading && list.length === 0 ? (
+            <div className="grid place-items-center py-12 text-accent">
+              <Spinner size={26} />
+            </div>
+          ) : list.length === 0 ? (
+            <EmptyState icon={<Video size={24} />} title={tab === "upcoming" ? "No upcoming meetings" : "No past meetings"}>
+              {tab === "upcoming" ? "Start a meeting now or schedule one for later." : "Meetings you attend will appear here."}
+            </EmptyState>
+          ) : (
+            groups.map((group) => (
+              <section key={group.label}>
+                <h2 className="px-1 pb-2 pt-4 text-xs font-semibold uppercase tracking-wide text-faint">{group.label}</h2>
+                <ul className="flex flex-col gap-2">
+                  {group.meetings.map((meeting) => (
+                    <MeetingRow
+                      key={meeting._id}
+                      meeting={meeting}
+                      past={tab === "past"}
+                      onJoin={(code) => navigate(`/meet/${code}`)}
+                      onMenu={(anchor, selected) => setMenu({ anchor, meeting: selected })}
+                      onAttendance={setAttendanceFor}
+                    />
+                  ))}
+                </ul>
+              </section>
+            ))
+          )}
         </div>
       </PageBody>
+
+      <Menu open={Boolean(menu)} anchorEl={menu?.anchor} onClose={() => setMenu(null)} placement="bottom-end">
+        <MenuItem icon={<Copy size={17} />} onClick={() => copyLink(menu.meeting.code)}>
+          Copy link
+        </MenuItem>
+        {menu && hasAttendance(menu.meeting, false) && (
+          <MenuItem icon={<ClipboardList size={17} />} onClick={() => setAttendanceFor(menu.meeting)}>
+            Attendance
+          </MenuItem>
+        )}
+        {menu?.meeting.isHost && menu.meeting.status !== "live" && (
+          <MenuItem icon={<Trash2 size={17} />} danger onClick={() => askCancel(menu.meeting)}>
+            Cancel meeting
+          </MenuItem>
+        )}
+      </Menu>
+
+      <ConfirmDialog confirm={confirm} onClose={() => setConfirm(null)} />
 
       {/* ---- Schedule ---- */}
       <Modal
@@ -309,6 +477,11 @@ const MeetingsPage = () => {
               min={toLocalInput(new Date())}
               onChange={(e) => setWhen(e.target.value)}
             />
+            <Select label="Repeat" name="recurrence" value={recurrence} onChange={(e) => setRecurrence(e.target.value)}>
+              <option value="none">Does not repeat</option>
+              <option value="daily">Every day</option>
+              <option value="weekly">Every week</option>
+            </Select>
             <label className="flex cursor-pointer items-center gap-2.5 text-sm text-ink">
               <input
                 type="checkbox"
@@ -357,6 +530,8 @@ const MeetingsPage = () => {
           </div>
         )}
       </Modal>
+
+      {attendanceFor && <AttendanceModal meeting={attendanceFor} onClose={() => setAttendanceFor(null)} />}
 
       {/* ---- Join with code ---- */}
       <Modal

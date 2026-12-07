@@ -22,10 +22,12 @@ const {
   populateConversation,
   loadConversationForUser,
   emitConversationToMembers,
+  countUnread,
 } = require("../utils/conversationService");
+const Webhook = require("../models/Webhook");
+const { loadWorkspaceRole } = require("../services/workspaceService");
+const { normalizeChannelName } = require("../utils/channels");
 const { escapeRegex, isValidObjectId, isNonEmptyString } = require("../utils/validation");
-
-const CATEGORIES = ["personal", "work", "news", "friends"];
 
 // Loads a conversation and makes sure the requester belongs to it.
 // Sends the error response itself and returns null when access is denied.
@@ -132,7 +134,6 @@ exports.fetchConversations = async (req, res) => {
   const userId = req.user._id;
   const wantArchived = archived === "true";
 
-  const now = new Date();
   const conversations = await populateConversation(
     Conversation.find({ members: userId }),
   );
@@ -140,21 +141,14 @@ exports.fetchConversations = async (req, res) => {
   // Per-user unread calculation respects disappearing expiry, clearedBefore, and unreadClearedAt.
   const unreadPairs = await Promise.all(
     conversations.map(async (conv) => {
-      const settings = getUserSettings(conv, userId);
-      const match = {
-        conversation: conv._id,
-        readBy: { $ne: userId },
-        deletedFor: { $ne: userId },
-        $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }],
-      };
-      const cutoff = [settings.unreadClearedAt, settings.clearedBefore]
-        .filter(Boolean)
-        .map((d) => new Date(d))
-        .sort((a, b) => b - a)[0];
-      if (cutoff) {
-        match.timestamp = { $gt: cutoff };
-      }
-      const count = await Message.countDocuments(match);
+      const { unreadClearedAt, clearedBefore, markedUnreadFrom } = getUserSettings(conv, userId);
+      const count = await countUnread(
+        conv._id,
+        userId,
+        unreadClearedAt,
+        clearedBefore,
+        markedUnreadFrom,
+      );
       return [conv._id.toString(), count];
     }),
   );
@@ -164,7 +158,7 @@ exports.fetchConversations = async (req, res) => {
     .filter((conv) => {
       const settings = getUserSettings(conv, userId);
       if (settings.isHidden) return false;
-      if (settings.isArchived !== wantArchived) return false;
+      if ((settings.isArchived || Boolean(conv.archivedAt)) !== wantArchived) return false;
       if (category && category !== "all" && settings.category !== category) {
         return false;
       }
@@ -273,6 +267,7 @@ exports.getConversationMessages = async (req, res) => {
   const { clearedBefore } = getUserSettings(conversation, req.user._id);
   const baseFilter = {
     conversation: conversation._id,
+    threadRoot: null,
     deletedFor: { $ne: req.user._id },
     $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }],
     ...(clearedBefore && { timestamp: { $gt: new Date(clearedBefore) } }),
@@ -361,8 +356,8 @@ const updateGroupName = async (req, res) => {
   const conversation = await getAdminGroup(req, res, conversationId);
   if (!conversation) return;
 
-  const newName =
-    typeof req.body?.name === "string" ? req.body.name.trim() : "";
+  const rawName = typeof req.body?.name === "string" ? req.body.name.trim() : "";
+  const newName = conversation.isChannel ? normalizeChannelName(rawName) : rawName;
   const oldName = conversation.name;
 
   if (!newName || newName === oldName) {
@@ -375,10 +370,16 @@ const updateGroupName = async (req, res) => {
   }
 
   conversation.name = newName;
-  await conversation.save();
+  try {
+    await conversation.save();
+  } catch (err) {
+    if (err.code !== 11000) throw err;
+    return res.status(409).json({ message: "A channel with that name already exists." });
+  }
 
   await notifyMany(
-    conversation.members
+    // Channels can be large, so a rename does not ping everyone.
+    (conversation.isChannel ? [] : conversation.members)
       .filter((m) => idOf(m) !== idOf(req.user._id))
       .map((m) => ({
         recipient: m,
@@ -422,6 +423,10 @@ exports.addToGroup = async (req, res) => {
     return res.status(403).json({ message: "This user has blocked you." });
   }
 
+  if (conversation.workspace && !(await loadWorkspaceRole(conversation.workspace, userIdToAdd))) {
+    return res.status(400).json({ message: "Add this person to the workspace first." });
+  }
+
   conversation.members.addToSet(userIdToAdd);
   await conversation.save();
 
@@ -433,12 +438,14 @@ exports.addToGroup = async (req, res) => {
   await notifyMany([
     {
       recipient: userIdToAdd,
-      type: "userAddedToGroup",
-      content: `You were added to the group "${conversation.name}" by ${req.user.username}.`,
+      type: conversation.isChannel ? "channelInvite" : "userAddedToGroup",
+      content: conversation.isChannel
+        ? `${req.user.username} added you to #${conversation.name}.`
+        : `You were added to the group "${conversation.name}" by ${req.user.username}.`,
       relatedEntity: conversation._id,
       relatedUser: req.user._id,
     },
-    ...otherMemberIds.map((id) => ({
+    ...(conversation.isChannel ? [] : otherMemberIds).map((id) => ({
       recipient: id,
       type: "groupMemberAdded",
       content: `${userToAdd.username} was added to "${conversation.name}" by ${req.user.username}.`,
@@ -515,11 +522,13 @@ exports.removeFromGroup = async (req, res) => {
     conversationId: conversation._id,
   });
 
-  // Last member left: the group is gone.
-  if (remainingIds.length === 0) {
+  // Last member left: the group is gone. Public channels stay, so others can join.
+  const keepEmpty = conversation.isChannel && conversation.visibility === "public";
+  if (remainingIds.length === 0 && !keepEmpty) {
     const files = await collectFileUrls(conversation._id);
     await Message.deleteMany({ conversation: conversation._id });
     await Conversation.findByIdAndDelete(conversation._id);
+    await Webhook.deleteMany({ conversation: conversation._id });
     scheduleFileCleanup([...files, conversation.groupAvatar]);
     return res.status(200).json({ _id: conversation._id, deleted: true });
   }
@@ -538,8 +547,8 @@ exports.removeFromGroup = async (req, res) => {
   await Conversation.updateOne(
     { _id: conversation._id },
     {
-      $pull: { members: userIdToRemove, admins: userIdToRemove },
-      $set: { admin: nextPrimaryAdmin, admins: remainingAdmins },
+      $pull: { members: userIdToRemove },
+      $set: { admin: nextPrimaryAdmin || null, admins: remainingAdmins },
     },
   );
 
@@ -548,7 +557,7 @@ exports.removeFromGroup = async (req, res) => {
     : `${removedUser.username} was removed from the group "${conversation.name}" by ${req.user.username}.`;
 
   await notifyMany([
-    ...remainingIds
+    ...(conversation.isChannel ? [] : remainingIds)
       .filter((id) => id !== idOf(req.user._id))
       .map((id) => ({
         recipient: id,
@@ -563,7 +572,9 @@ exports.removeFromGroup = async (req, res) => {
         {
           recipient: userIdToRemove,
           type: "groupMemberRemoved",
-          content,
+          content: conversation.isChannel
+            ? `You were removed from #${conversation.name} by ${req.user.username}.`
+            : content,
           relatedEntity: conversation._id,
           relatedUser: req.user._id,
         },
@@ -586,6 +597,7 @@ exports.deleteGroup = async (req, res) => {
   const files = await collectFileUrls(conversation._id);
 
   await Message.deleteMany({ conversation: conversation._id });
+  await Webhook.deleteMany({ conversation: conversation._id });
   await Conversation.findByIdAndDelete(conversation._id);
   scheduleFileCleanup([...files, conversation.groupAvatar]);
   removeUsersFromConversationRoom(memberIds, conversation._id);
@@ -618,7 +630,7 @@ exports.markAllAsRead = async (req, res) => {
   const sendReceipts = req.user.privacy?.sendReadReceipts !== false;
 
   // Always clear unread count for this viewer locally and across their open tabs.
-  setUserSetting(conversation, userId, { unreadClearedAt: new Date() });
+  setUserSetting(conversation, userId, { unreadClearedAt: new Date(), markedUnreadFrom: null });
   await conversation.save({ timestamps: false });
   emitToUsers([userId], "conversationRead", {
     conversationId: conversation._id,
@@ -664,7 +676,7 @@ exports.markMessageAsRead = async (req, res) => {
   );
   if (!conversation) return;
 
-  setUserSetting(conversation, req.user._id, { unreadClearedAt: new Date() });
+  setUserSetting(conversation, req.user._id, { unreadClearedAt: new Date(), markedUnreadFrom: null });
   await conversation.save({ timestamps: false });
 
   const sendReceipts = req.user.privacy?.sendReadReceipts !== false;
@@ -854,6 +866,7 @@ exports.deleteConversation = async (req, res) => {
   const files = await collectFileUrls(conversation._id);
 
   await Message.deleteMany({ conversation: conversation._id });
+  await Webhook.deleteMany({ conversation: conversation._id });
   await Conversation.findByIdAndDelete(conversation._id);
   scheduleFileCleanup([...files, conversation.groupAvatar]);
   removeUsersFromConversationRoom(memberIds, conversation._id);
@@ -900,9 +913,98 @@ const updateUserPreference = async (req, res, buildPatch) => {
 
 exports.updateConversationCategory = (req, res) =>
   updateUserPreference(req, res, () => {
-    const category = req.body?.category || "personal";
-    return CATEGORIES.includes(category) ? { category } : null;
+    const category = typeof req.body?.category === "string" ? req.body.category.trim().slice(0, 40) : "personal";
+    return category ? { category } : null;
   });
+
+exports.updateConversationWallpaper = (req, res) =>
+  updateUserPreference(req, res, () => {
+    const wallpaper = typeof req.body?.wallpaper === "string" ? req.body.wallpaper.trim().slice(0, 40) : "";
+    return { wallpaper };
+  });
+
+// PUT /api/conversations/group/:conversationId/details  { description?, rules? }
+exports.updateGroupDetails = async (req, res) => {
+  const conversation = await getAdminGroup(req, res, req.params.conversationId);
+  if (!conversation) return;
+
+  const { description, rules } = req.body || {};
+  if (description !== undefined) {
+    if (typeof description !== "string" || description.length > 500) {
+      return res.status(400).json({ message: "Description must be 500 characters or fewer." });
+    }
+    conversation.description = description.trim();
+  }
+  if (rules !== undefined) {
+    if (typeof rules !== "string" || rules.length > 1000) {
+      return res.status(400).json({ message: "Rules must be 1000 characters or fewer." });
+    }
+    conversation.rules = rules.trim();
+  }
+
+  await conversation.save();
+  await emitConversationToMembers(conversation._id, "groupDetailsUpdated");
+  res.status(200).json(await loadConversationForUser(conversation._id, req.user._id));
+};
+
+// GET /api/conversations/:conversationId/export?format=txt|json
+exports.exportConversation = async (req, res) => {
+  const conversation = await getMemberConversation(req, res, req.params.conversationId);
+  if (!conversation) return;
+
+  const { clearedBefore } = getUserSettings(conversation, req.user._id);
+  const now = new Date();
+  const filter = {
+    conversation: conversation._id,
+    deletedFor: { $ne: req.user._id },
+    $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }],
+    ...(clearedBefore && { timestamp: { $gt: new Date(clearedBefore) } }),
+  };
+
+  const messages = await populateMessageQuery(
+    Message.find(filter).sort({ timestamp: 1 }).limit(5000),
+  ).lean();
+
+  const format = req.query.format === "json" ? "json" : "txt";
+  const safeName = (conversation.name || "vynora-chat").replace(/[^a-zA-Z0-9_-]/g, "_");
+
+  if (format === "json") {
+    res.setHeader("Content-Type", "application/json");
+    res.setHeader("Content-Disposition", `attachment; filename="${safeName}.json"`);
+    return res.status(200).send(
+      JSON.stringify(
+        {
+          exportedAt: new Date().toISOString(),
+          conversation: {
+            _id: conversation._id,
+            name: conversation.name,
+            isGroupChat: conversation.isGroupChat,
+          },
+          messages: messages.map((m) => ({
+            sender: m.botName || m.sender?.username || "Unknown",
+            isThreadReply: Boolean(m.threadRoot),
+            type: m.type,
+            content: m.content || "",
+            fileName: m.fileName || null,
+            timestamp: m.timestamp,
+          })),
+        },
+        null,
+        2,
+      ),
+    );
+  }
+
+  const lines = messages.map((m) => {
+    const ts = new Date(m.timestamp || m.createdAt).toLocaleString();
+    const who = `${m.threadRoot ? "↳ " : ""}${m.botName || m.sender?.username || "Unknown"}`;
+    const body = m.content || (m.fileName ? `[${m.type}: ${m.fileName}]` : `[${m.type}]`);
+    return `[${ts}] ${who}: ${body}`;
+  });
+  res.setHeader("Content-Type", "text/plain; charset=utf-8");
+  res.setHeader("Content-Disposition", `attachment; filename="${safeName}.txt"`);
+  return res.status(200).send(lines.join("\n"));
+};
 
 exports.archiveConversation = (req, res) =>
   updateUserPreference(req, res, (current) => ({
@@ -1134,6 +1236,12 @@ exports.joinByInvite = async (req, res) => {
   if (!conversation) return res.status(404).json({ message: "Invite link is invalid or revoked." });
 
   if (!isMember(conversation, req.user._id)) {
+    if (conversation.archivedAt) {
+      return res.status(403).json({ message: "This channel is archived." });
+    }
+    if (conversation.workspace && !(await loadWorkspaceRole(conversation.workspace, req.user._id))) {
+      return res.status(403).json({ message: "Join the workspace first." });
+    }
     conversation.members.addToSet(req.user._id);
     await conversation.save();
     joinUsersToConversationRoom([req.user._id], conversation._id);
@@ -1149,4 +1257,28 @@ exports.joinByInvite = async (req, res) => {
   }
 
   res.json(await loadConversationForUser(conversation._id, req.user._id));
+};
+
+// PUT /api/conversations/:conversationId/notify-level  { level: "all" | "mentions" | "off" }
+exports.setNotifyLevel = (req, res) =>
+  updateUserPreference(req, res, () => {
+    const level = req.body?.level;
+    return ["all", "mentions", "off"].includes(level) ? { notifyLevel: level } : null;
+  });
+
+// PUT /api/conversations/:conversationId/mark-unread  { messageId }
+exports.markUnread = async (req, res) => {
+  const conversation = await getMemberConversation(req, res, req.params.conversationId);
+  if (!conversation) return;
+  const { messageId } = req.body || {};
+  const message =
+    isValidObjectId(messageId) &&
+    (await Message.findOne({ _id: messageId, conversation: conversation._id }).select("timestamp"));
+  if (!message) return res.status(404).json({ message: "Message not found" });
+
+  setUserSetting(conversation, req.user._id, { markedUnreadFrom: message.timestamp });
+  await conversation.save({ timestamps: false });
+  const updated = await loadConversationForUser(conversation._id, req.user._id);
+  emitToUsers([req.user._id], "conversationUpdated", updated);
+  res.json(updated);
 };

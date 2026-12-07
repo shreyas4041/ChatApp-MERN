@@ -13,6 +13,7 @@ import {
   MicOff,
   Monitor,
   MonitorOff,
+  PenLine,
   PhoneOff,
   ScreenShare,
   SendHorizontal,
@@ -33,6 +34,9 @@ import { endMeeting, getMeetingByCode } from "../redux/actions/meetingActions";
 import { Alert, Avatar, Button, Chip, Drawer, IconButton, Popover, Spinner, Tabs, cn } from "../components/ui";
 import { BrandMark } from "../components/layout/BrandLogo";
 import DevicePickerModal from "../components/Call/DevicePickerModal";
+import NetworkWarning from "../components/Call/NetworkWarning";
+import Whiteboard from "../components/Meeting/Whiteboard";
+import useNetworkQuality from "../hooks/useNetworkQuality";
 
 const MEETING_REACTIONS = ["👍", "❤️", "😂", "👏", "🎉", "😮"];
 
@@ -186,6 +190,15 @@ const MeetingRoomPage = () => {
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [speakerId, setSpeakerId] = useState("");
   const elapsed = useElapsed(phase === "joined");
+  const [boardOpen, setBoardOpen] = useState(false);
+  const [seenStrokes, setSeenStrokes] = useState(0);
+  const network = useNetworkQuality(phase === "joined", room.getPeerConnections, { kind: "meeting", refId: code });
+  const strokeCount = room.strokes.length;
+
+  // A dot on the button means someone drew while the board was closed.
+  useEffect(() => {
+    if (boardOpen || !strokeCount) setSeenStrokes(strokeCount);
+  }, [boardOpen, strokeCount]);
 
   useEffect(() => {
     let cancelled = false;
@@ -198,7 +211,7 @@ const MeetingRoomPage = () => {
         );
       }
       setMeeting(found);
-      await room.startLocalMedia();
+      await room.startLocalMedia({ video: !found.isHuddle });
       if (!cancelled && autoJoin) {
         room.join();
       }
@@ -389,7 +402,8 @@ const MeetingRoomPage = () => {
           ? "grid-cols-2"
           : "grid-cols-2 md:grid-cols-3";
 
-  const others = sharer ? tiles.filter((t) => t.id !== sharer.id) : [];
+  // With the whiteboard or a shared screen up, everyone else goes to the side.
+  const others = boardOpen ? tiles : sharer ? tiles.filter((t) => t.id !== sharer.id) : [];
 
   const sendMeetingChat = (e) => {
     e.preventDefault();
@@ -586,17 +600,32 @@ const MeetingRoomPage = () => {
         </div>
       </header>
 
+      <div className="pointer-events-none absolute inset-x-0 top-16 z-30 flex justify-center">
+        <NetworkWarning state={network} />
+      </div>
+
       {/* Stage */}
       <main className="min-h-0 flex-1 px-3 pb-3 sm:px-4">
-        {sharer ? (
+        {sharer || boardOpen ? (
           <div className="flex h-full flex-col gap-3 lg:flex-row">
-            <VideoTile
-              {...sharer}
-              isSpeaking={sharer.id === activeSpeakerId}
-              sinkId={speakerId}
-              fit="contain"
-              className="min-h-0 flex-1"
-            />
+            {boardOpen ? (
+              <div className="min-h-0 flex-1">
+                <Whiteboard
+                  strokes={room.strokes}
+                  onStroke={room.addStroke}
+                  onClear={room.clearBoard}
+                  onClose={() => setBoardOpen(false)}
+                />
+              </div>
+            ) : (
+              <VideoTile
+                {...sharer}
+                isSpeaking={sharer.id === activeSpeakerId}
+                sinkId={speakerId}
+                fit="contain"
+                className="min-h-0 flex-1"
+              />
+            )}
             <div className="no-scrollbar flex shrink-0 gap-3 overflow-auto lg:w-60 lg:flex-col">
               {others.map((t) => (
                 <VideoTile
@@ -656,6 +685,14 @@ const MeetingRoomPage = () => {
             active={localMedia.sharingScreen}
           >
             {localMedia.sharingScreen ? <MonitorOff size={20} /> : <Monitor size={20} />}
+          </ControlButton>
+          <ControlButton label="Whiteboard" onClick={() => setBoardOpen((v) => !v)} active={boardOpen}>
+            <span className="relative">
+              <PenLine size={20} />
+              {!boardOpen && strokeCount > seenStrokes && (
+                <span className="absolute -right-1.5 -top-1.5 h-2.5 w-2.5 rounded-full bg-orange" />
+              )}
+            </span>
           </ControlButton>
           <ControlButton
             label={localMedia.handRaised ? "Lower hand" : "Raise hand"}

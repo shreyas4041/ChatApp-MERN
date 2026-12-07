@@ -2,6 +2,9 @@ import React, { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { toast } from "react-toastify";
 import {
+  Archive,
+  ArchiveRestore,
+  Camera,
   Check,
   Copy,
   Link2,
@@ -22,15 +25,18 @@ import {
   renameGroupAction,
   revokeGroupInviteLink,
   updateGroupAdmins,
+  updateGroupPhoto,
   updateGroupSettings,
 } from "../../redux/actions/chatActions";
+import { archiveChannel, fetchWorkspace, updateChannel } from "../../redux/actions/workspaceActions";
+import GroupDetails from "./GroupDetails";
+import WebhooksSection from "../Workspace/WebhooksSection";
 import { fetchFriends } from "../../redux/actions/friendRequestActions";
 import { Alert, Avatar, Button, Chip, IconButton, Input, Modal } from "../ui";
 import AddMemberModal from "./AddMemberModal";
 
 const GroupInfoModal = ({ open, onClose, conversation, currentUser }) => {
   const dispatch = useDispatch();
-  const allFriends = useSelector((state) => state.users.friends);
 
   const [isEditingName, setIsEditingName] = useState(false);
   const [newGroupName, setNewGroupName] = useState(conversation.name);
@@ -43,6 +49,13 @@ const GroupInfoModal = ({ open, onClose, conversation, currentUser }) => {
     ...(conversation.admin ? [conversation.admin?._id || conversation.admin] : []),
   ]);
   const isAdmin = adminSet.has(currentUser._id);
+  const isChannel = Boolean(conversation.isChannel);
+  const workspace = useSelector((state) =>
+    state.workspaces.list.find((w) => w._id === conversation.workspace),
+  );
+  // Workspace owners and admins may also manage the channels they are in.
+  const canManageChannel = isChannel && (isAdmin || ["owner", "admin"].includes(workspace?.myRole));
+  const noun = isChannel ? "channel" : "group";
 
   useEffect(() => {
     if (open) {
@@ -50,8 +63,9 @@ const GroupInfoModal = ({ open, onClose, conversation, currentUser }) => {
       setIsEditingName(false);
       setError("");
       dispatch(fetchFriends());
+      if (conversation.workspace) dispatch(fetchWorkspace(conversation.workspace));
     }
-  }, [open, conversation.name, dispatch]);
+  }, [open, conversation.name, conversation.workspace, dispatch]);
 
   const run = async (key, action) => {
     setBusy(key);
@@ -73,19 +87,20 @@ const GroupInfoModal = ({ open, onClose, conversation, currentUser }) => {
       return;
     }
     run("rename", async () => {
-      await dispatch(renameGroupAction(conversation._id, name));
+      if (isChannel) await dispatch(updateChannel(conversation._id, { name }));
+      else await dispatch(renameGroupAction(conversation._id, name));
       setIsEditingName(false);
     });
   };
 
   const removeMember = (memberId) => {
-    if (window.confirm("Remove this member from the group?")) {
+    if (window.confirm(`Remove this member from the ${noun}?`)) {
       run(`remove_${memberId}`, () => dispatch(removeUserFromGroup(conversation._id, memberId)));
     }
   };
 
   const leave = () => {
-    if (window.confirm("Leave this group?")) {
+    if (window.confirm(`Leave this ${noun}?`)) {
       run("leave", async () => {
         await dispatch(removeUserFromGroup(conversation._id, currentUser._id));
         onClose();
@@ -118,18 +133,36 @@ const GroupInfoModal = ({ open, onClose, conversation, currentUser }) => {
 
   return (
     <>
-      <Modal open={open} onClose={onClose} title="Group info" size="sm">
+      <Modal open={open} onClose={onClose} title={isChannel ? "Channel settings" : "Group info"} size="sm">
         {error && <Alert className="mb-4">{error}</Alert>}
 
         <div className="mb-6 flex flex-col items-center text-center">
-          <Avatar src={conversation.groupAvatar} name={conversation.name} size={84} />
+          <div className="relative">
+            <Avatar src={conversation.groupAvatar} name={conversation.name} size={84} />
+            {isAdmin && (
+              <label className="absolute -bottom-1 -right-1 grid h-8 w-8 cursor-pointer place-items-center rounded-full bg-accent text-on-accent ring-2 ring-surface">
+                <Camera size={15} />
+                <input
+                  type="file"
+                  accept="image/*"
+                  aria-label={`Change ${noun} photo`}
+                  className="sr-only"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = "";
+                    if (file) run("photo", () => dispatch(updateGroupPhoto(conversation._id, file)));
+                  }}
+                />
+              </label>
+            )}
+          </div>
           <div className="mt-3 flex w-full items-center justify-center gap-1">
-            {isEditingName && isAdmin ? (
+            {isEditingName && (isAdmin || canManageChannel) ? (
               <>
                 <Input
                   autoFocus
                   maxLength={50}
-                  aria-label="Group name"
+                  aria-label={`${isChannel ? "Channel" : "Group"} name`}
                   value={newGroupName}
                   onChange={(e) => setNewGroupName(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && saveName()}
@@ -144,9 +177,12 @@ const GroupInfoModal = ({ open, onClose, conversation, currentUser }) => {
               </>
             ) : (
               <>
-                <h3 className="truncate text-xl font-bold text-ink">{conversation.name}</h3>
-                {isAdmin && (
-                  <IconButton size="sm" label="Rename group" onClick={() => setIsEditingName(true)}>
+                <h3 className="truncate text-xl font-bold text-ink">
+                  {isChannel && "#"}
+                  {conversation.name}
+                </h3>
+                {(isAdmin || canManageChannel) && (
+                  <IconButton size="sm" label={`Rename ${noun}`} onClick={() => setIsEditingName(true)}>
                     <Pencil size={15} />
                   </IconButton>
                 )}
@@ -158,7 +194,64 @@ const GroupInfoModal = ({ open, onClose, conversation, currentUser }) => {
           </p>
         </div>
 
-        {isAdmin && (
+        <GroupDetails conversation={conversation} canEdit={isAdmin} />
+
+        {canManageChannel && (
+          <>
+            <div className="mb-5 space-y-3 rounded-2xl border border-line bg-elevated/50 p-3.5">
+              <label className="flex cursor-pointer items-center justify-between gap-3">
+                <div>
+                  <p className="text-sm font-semibold text-ink">Private channel</p>
+                  <p className="text-xs text-muted">Only invited people can find it.</p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={conversation.visibility === "private"}
+                  disabled={busy === "visibility"}
+                  onChange={(e) =>
+                    run("visibility", () =>
+                      dispatch(
+                        updateChannel(conversation._id, { visibility: e.target.checked ? "private" : "public" }),
+                      ),
+                    )
+                  }
+                  className="h-4 w-4 rounded border-line text-accent"
+                />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between gap-3 border-t border-line pt-3">
+                <div>
+                  <p className="text-sm font-semibold text-ink">Only admins can post</p>
+                  <p className="text-xs text-muted">Good for announcements.</p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={Boolean(conversation.onlyAdminsCanPost)}
+                  disabled={busy === "settings"}
+                  onChange={(e) =>
+                    run("settings", () =>
+                      dispatch(updateChannel(conversation._id, { onlyAdminsCanPost: e.target.checked })),
+                    )
+                  }
+                  className="h-4 w-4 rounded border-line text-accent"
+                />
+              </label>
+              <Button
+                size="sm"
+                variant="outline"
+                loading={busy === "archive"}
+                startIcon={conversation.archivedAt ? <ArchiveRestore size={14} /> : <Archive size={14} />}
+                onClick={() =>
+                  run("archive", () => dispatch(archiveChannel(conversation._id, !conversation.archivedAt)))
+                }
+              >
+                {conversation.archivedAt ? "Unarchive channel" : "Archive channel"}
+              </Button>
+            </div>
+            <WebhooksSection channelId={conversation._id} />
+          </>
+        )}
+
+        {isAdmin && !isChannel && (
           <div className="mb-5 space-y-3 rounded-2xl border border-line bg-elevated/50 p-3.5">
             <label className="flex cursor-pointer items-center justify-between gap-3">
               <div>
@@ -285,7 +378,7 @@ const GroupInfoModal = ({ open, onClose, conversation, currentUser }) => {
             startIcon={<LogOut size={17} />}
             onClick={leave}
           >
-            Leave group
+            Leave {noun}
           </Button>
           {isAdmin && (
             <Button
@@ -295,7 +388,7 @@ const GroupInfoModal = ({ open, onClose, conversation, currentUser }) => {
               startIcon={<Trash2 size={17} />}
               onClick={deleteGroup}
             >
-              Delete group
+              Delete {noun}
             </Button>
           )}
         </div>
@@ -305,7 +398,6 @@ const GroupInfoModal = ({ open, onClose, conversation, currentUser }) => {
         open={isAddMemberOpen}
         onClose={() => setAddMemberOpen(false)}
         conversation={conversation}
-        allFriends={allFriends}
       />
     </>
   );

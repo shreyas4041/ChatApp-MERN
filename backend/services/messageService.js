@@ -9,9 +9,12 @@ const {
   idOf,
   isGroupAdmin,
   getUserSettings,
+  effectiveNotifyLevel,
   loadConversationForUser,
 } = require("../utils/conversationService");
 const { isValidObjectId } = require("../utils/validation");
+const Workspace = require("../models/Workspace");
+const presence = require("../socket/presence");
 
 const URL_REGEX = /https?:\/\/[^\s<]+/i;
 const MENTION_REGEX = /@([a-zA-Z0-9_.-]{2,40})/g;
@@ -29,7 +32,7 @@ const populateMessageQuery = (query) =>
       select: "sender content type fileUrl fileName timestamp",
       populate: { path: "sender", select: SENDER_FIELDS },
     })
-    .populate("conversation", "members name isGroupChat");
+    .populate("conversation", "members name isGroupChat isChannel");
 
 const isBlockedBetween = async (conversation, senderId) => {
   if (conversation.isGroupChat) return false;
@@ -44,17 +47,41 @@ const isBlockedBetween = async (conversation, senderId) => {
   });
 };
 
+// @username, @channel / @everyone, @here (online members) and @user-group.
 const resolveMentions = async (conversation, content) => {
   if (!conversation.isGroupChat || typeof content !== "string" || !content.includes("@")) {
     return [];
   }
-  const matches = [...content.matchAll(MENTION_REGEX)].map((m) => m[1]);
-  if (!matches.length) return [];
-  const members = await User.find({
+  const raw = [...content.matchAll(MENTION_REGEX)].map((m) => m[1]);
+  if (!raw.length) return [];
+  // "hi @sam." should still find sam.
+  const names = [...new Set(raw.flatMap((n) => [n, n.replace(/[.-]+$/, "")]))];
+  const lower = names.map((n) => n.toLowerCase());
+  const memberIds = conversation.members.map(idOf);
+  const found = new Set();
+
+  if (lower.includes("channel") || lower.includes("everyone")) {
+    memberIds.forEach((id) => found.add(id));
+  }
+  if (lower.includes("here")) {
+    memberIds.filter((id) => presence.isOnline(id)).forEach((id) => found.add(id));
+  }
+  if (conversation.workspace) {
+    const workspace = await Workspace.findById(conversation.workspace).select("userGroups").lean();
+    (workspace?.userGroups || [])
+      .filter((g) => lower.includes(g.handle))
+      .forEach((g) =>
+        g.members.map(idOf).filter((id) => memberIds.includes(id)).forEach((id) => found.add(id)),
+      );
+  }
+
+  const users = await User.find({
     _id: { $in: conversation.members },
-    username: { $in: matches },
-  }).select("_id username");
-  return members.map((u) => u._id);
+    username: { $in: names },
+  }).select("_id");
+  users.forEach((u) => found.add(idOf(u)));
+
+  return [...found];
 };
 
 const snippetForMessage = (populated) => {
@@ -74,28 +101,98 @@ const snippetForMessage = (populated) => {
   return snippet;
 };
 
+// Keeps a thread's reply counter right after replies are removed.
+const refreshThread = async (rootId) => {
+  const [replyCount, last] = await Promise.all([
+    Message.countDocuments({ threadRoot: rootId }),
+    Message.findOne({ threadRoot: rootId }).sort({ timestamp: -1 }).select("timestamp"),
+  ]);
+  await Message.updateOne(
+    { _id: rootId },
+    { $set: { replyCount, lastReplyAt: last?.timestamp || null } },
+  );
+  return { replyCount, lastReplyAt: last?.timestamp || null };
+};
+
+// Who hears about a new message, and as what.
+const buildNotifications = ({ conversation, senderId, senderName, mentions, followers, snippet }) => {
+  const mentioned = new Set(mentions.map(idOf));
+  const following = followers && new Set(followers.map(idOf));
+  const where = conversation.isChannel
+    ? `#${conversation.name}`
+    : conversation.name || "a group";
+
+  return conversation.members
+    .filter((m) => idOf(m) !== String(senderId))
+    .map((member) => {
+      const memberId = idOf(member);
+      const settings = getUserSettings(conversation, memberId);
+      const level = effectiveNotifyLevel(conversation, settings);
+      const isMentioned = mentioned.has(memberId);
+      if (level === "off") return null;
+      // Muted chats and "mentions only" suppress everything but mentions.
+      if (!isMentioned) {
+        if (settings.isMuted) return null;
+        if (following ? !following.has(memberId) : level !== "all") return null;
+      }
+      let type = "newMessage";
+      let content = `${senderName}: ${snippet}`;
+      if (following) {
+        type = "threadReply";
+        content = `${senderName} replied in a thread in ${where}: ${snippet}`;
+      }
+      if (isMentioned) {
+        type = "mention";
+        content = `${senderName} mentioned you in ${where}: ${snippet}`;
+      }
+      return {
+        recipient: member,
+        type,
+        content,
+        relatedEntity: conversation._id,
+        relatedUser: senderId,
+      };
+    })
+    .filter(Boolean);
+};
+
+const fail = (message, statusCode) => Object.assign(new Error(message), { statusCode });
+
 /**
  * Shared pipeline for creating, populating, broadcasting, and notifying a message.
- * Used by socket `sendMessage`, `forwardMessage`, polls, and scheduled message dispatch.
+ * Used by socket `sendMessage`, `forwardMessage`, polls, webhooks and scheduled
+ * message dispatch. `fields.threadRoot` makes the message a thread reply.
  */
 const createAndBroadcastMessage = async ({ senderId, conversationId, fields }) => {
-  if (!isValidObjectId(conversationId)) {
-    throw Object.assign(new Error("Invalid conversation."), { statusCode: 400 });
-  }
+  if (!isValidObjectId(conversationId)) throw fail("Invalid conversation.", 400);
 
   const conversation = await Conversation.findById(conversationId);
   if (!conversation || !conversation.members.some((m) => idOf(m) === String(senderId))) {
-    throw Object.assign(new Error("You are not a member of this conversation."), {
-      statusCode: 403,
-    });
+    throw fail("You are not a member of this conversation.", 403);
   }
+  if (conversation.archivedAt) throw fail("This channel is archived.", 403);
   if (conversation.isGroupChat && conversation.onlyAdminsCanPost && !isGroupAdmin(conversation, senderId)) {
-    throw Object.assign(new Error("Only group admins can send messages in this group."), {
-      statusCode: 403,
-    });
+    throw fail(
+      conversation.isChannel
+        ? "Only channel admins can post in this channel."
+        : "Only group admins can send messages in this group.",
+      403,
+    );
   }
   if (await isBlockedBetween(conversation, senderId)) {
-    throw Object.assign(new Error("You cannot message this user."), { statusCode: 403 });
+    throw fail("You cannot message this user.", 403);
+  }
+
+  let root = null;
+  if (fields.threadRoot) {
+    if (isValidObjectId(fields.threadRoot)) {
+      root = await Message.findOne({
+        _id: fields.threadRoot,
+        conversation: conversation._id,
+        threadRoot: null,
+      }).select("_id sender threadParticipants");
+    }
+    if (!root) throw fail("The message you are replying to no longer exists.", 404);
   }
 
   let replyToId = null;
@@ -128,11 +225,49 @@ const createAndBroadcastMessage = async ({ senderId, conversationId, fields }) =
     readBy: [senderId],
     readReceipts: [{ user: senderId, readAt: new Date() }],
     ...fields,
+    threadRoot: root?._id || null,
     replyTo: replyToId,
     mentions,
     linkPreview: linkPreview || undefined,
     expiresAt,
   });
+
+  const populated = await populateMessageQuery(Message.findById(message._id));
+  const snippet = snippetForMessage(populated);
+  const senderName = fields.botName || populated.sender.username;
+
+  if (root) {
+    const updatedRoot = await Message.findByIdAndUpdate(
+      root._id,
+      {
+        $inc: { replyCount: 1 },
+        $set: { lastReplyAt: message.timestamp },
+        $addToSet: { threadParticipants: { $each: [root.sender, senderId, ...mentions] } },
+      },
+      { new: true },
+    ).select("replyCount lastReplyAt threadParticipants");
+
+    emitToUsers(conversation.members, "threadReply", {
+      conversationId: conversation._id,
+      rootId: root._id,
+      reply: populated,
+      replyCount: updatedRoot.replyCount,
+      lastReplyAt: updatedRoot.lastReplyAt,
+      threadParticipants: updatedRoot.threadParticipants,
+    });
+
+    await notifyMany(
+      buildNotifications({
+        conversation,
+        senderId,
+        senderName,
+        mentions,
+        followers: updatedRoot.threadParticipants,
+        snippet,
+      }),
+    );
+    return populated;
+  }
 
   const unhiddenMemberIds = (conversation.userSettings || [])
     .filter((s) => s.isHidden)
@@ -148,7 +283,6 @@ const createAndBroadcastMessage = async ({ senderId, conversationId, fields }) =
     },
   );
 
-  const populated = await populateMessageQuery(Message.findById(message._id));
   emitToUsers(conversation.members, "newMessage", populated);
 
   if (unhiddenMemberIds.length > 0) {
@@ -160,29 +294,8 @@ const createAndBroadcastMessage = async ({ senderId, conversationId, fields }) =
     );
   }
 
-  const snippet = snippetForMessage(populated);
-  const mentionSet = new Set(mentions.map(idOf));
-
   await notifyMany(
-    conversation.members
-      .filter((m) => idOf(m) !== String(senderId))
-      .map((m) => {
-        const memberId = idOf(m);
-        const settings = getUserSettings(conversation, memberId);
-        const isMentioned = mentionSet.has(memberId);
-        // Muted chats suppress regular message alerts, unless directly @mentioned.
-        if (settings.isMuted && !isMentioned) return null;
-        return {
-          recipient: m,
-          type: isMentioned ? "mention" : "newMessage",
-          content: isMentioned
-            ? `${populated.sender.username} mentioned you in ${conversation.name || "a group"}: ${snippet}`
-            : `${populated.sender.username}: ${snippet}`,
-          relatedEntity: conversation._id,
-          relatedUser: senderId,
-        };
-      })
-      .filter(Boolean),
+    buildNotifications({ conversation, senderId, senderName, mentions, snippet }),
   );
 
   return populated;
@@ -193,4 +306,5 @@ module.exports = {
   createAndBroadcastMessage,
   isBlockedBetween,
   resolveMentions,
+  refreshThread,
 };

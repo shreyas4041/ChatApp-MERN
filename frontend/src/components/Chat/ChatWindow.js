@@ -3,12 +3,22 @@ import { useSelector, useDispatch } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
 import {
+  ArrowDown,
   ArrowLeft,
+  Archive,
+  AtSign,
   Ban,
   Bell,
   BellOff,
   Clock,
+  Download,
   Flag,
+  Forward,
+  Hash,
+  Headphones,
+  Image as ImageIcon,
+  Lock,
+  Settings,
   Info,
   MoreVertical,
   Phone,
@@ -20,11 +30,13 @@ import {
   Users,
   Video,
   X,
+  UserPlus,
 } from "lucide-react";
 import api from "../../api";
 import MessageItem from "./MessageItem";
 import MessageInput from "./MessageInput";
 import GroupInfoModal from "./GroupInfoModal";
+import AddMemberModal from "./AddMemberModal";
 import BlockedUsersList from "../BlockUserList/BlockedUsersList";
 import PollModal from "./PollModal";
 import ScheduleMessageModal from "./ScheduleMessageModal";
@@ -35,8 +47,15 @@ import ReportUserModal from "../Safety/ReportUserModal";
 import { Alert, Avatar, Button, Chip, IconButton, Menu, MenuDivider, MenuItem, Modal, Skeleton } from "../ui";
 import {
   accessOrCreateConversation,
+  addUserToGroup,
   clearConversationMessages,
   createPollAction,
+  getConversationMessages,
+  deleteMessages,
+  exportChat,
+  forwardMessagesAction,
+  markUnreadFrom,
+  setNotifyLevel,
   getMessagesAround,
   getOlderConversationMessages,
   muteConversation,
@@ -48,6 +67,13 @@ import {
 import { sendTypingSignalSocket } from "../../services/socketService";
 import { initiateCallAction } from "../../redux/actions/callActions";
 import { blockUser, unblockUser } from "../../redux/actions/userActions";
+import { createReminder, openThread } from "../../redux/actions/threadActions";
+import ForwardMessageModal, { MAX_FORWARD } from "./ForwardMessageModal";
+import PendingMessages from "./PendingMessages";
+import ReminderModal from "./ReminderModal";
+import WallpaperModal from "./WallpaperModal";
+import { parsePoll, parseReminder } from "../../utils/slashCommands";
+import { titleOf } from "../../utils/chat";
 
 const DISAPPEARING_OPTIONS = [
   { seconds: 0, label: "Off" },
@@ -81,6 +107,20 @@ const DateSeparator = ({ date }) => (
   </div>
 );
 
+const NOTIFY_OPTIONS = [
+  { value: "all", label: "Notify: every message" },
+  { value: "mentions", label: "Notify: mentions only" },
+  { value: "off", label: "Notify: nothing" },
+];
+
+const UnreadDivider = () => (
+  <div className="my-3 flex items-center gap-3" data-unread-divider>
+    <span className="h-px flex-1 bg-orange/50" />
+    <span className="text-[11px] font-semibold uppercase tracking-wider text-orange">New messages</span>
+    <span className="h-px flex-1 bg-orange/50" />
+  </div>
+);
+
 const MsgSkeleton = () => (
   <div className="mb-4 flex gap-3 px-1">
     <Skeleton className="h-8 w-8 rounded-full" />
@@ -106,6 +146,9 @@ const ChatWindow = ({ onToggleUserInfo, onBack }) => {
     blockedByUsers,
   } = useSelector((s) => s.users);
   const { isCallInProgress, isReceivingCall, isMakingCall } = useSelector((s) => s.call);
+  const huddles = useSelector((s) => s.workspaces.huddles);
+  const unreadMarker = useSelector((s) => s.chat.unreadMarker);
+  const outboxCount = useSelector((s) => s.chat.outbox?.length || 0);
 
   const messagesEndRef = useRef(null);
   const containerRef = useRef(null);
@@ -123,6 +166,7 @@ const ChatWindow = ({ onToggleUserInfo, onBack }) => {
   const [activeGroupCall, setActiveGroupCall] = useState(null);
 
   const [isGroupInfoOpen, setGroupInfoOpen] = useState(false);
+  const [addPeopleOpen, setAddPeopleOpen] = useState(false);
   const [isBlockedUsersOpen, setBlockedUsersOpen] = useState(false);
   const [pollOpen, setPollOpen] = useState(false);
   const [scheduleState, setScheduleState] = useState({ open: false, text: "" });
@@ -132,8 +176,21 @@ const ChatWindow = ({ onToggleUserInfo, onBack }) => {
   const [reportTarget, setReportTarget] = useState(null);
   const [clearOpen, setClearOpen] = useState(false);
   const [initialScrollDone, setInitialScrollDone] = useState(false);
+  const [selected, setSelected] = useState(null); // null = not selecting
+  const [forwardOpen, setForwardOpen] = useState(false);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [remindFor, setRemindFor] = useState(null);
+  const [wallpaperOpen, setWallpaperOpen] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [scrolledUp, setScrolledUp] = useState(false);
+  const [newBelow, setNewBelow] = useState(0);
+  const [firstUnreadId, setFirstUnreadId] = useState(null);
+  const inputRef = useRef(null);
+  const markerDoneRef = useRef(null);
 
   const isGroup = Boolean(activeConversation?.isGroupChat);
+  const isChannel = Boolean(activeConversation?.isChannel);
+  const archived = Boolean(activeConversation?.archivedAt);
   const isGroupAdmin = useMemo(() => {
     if (!isGroup || !activeConversation) return false;
     const myId = currentUser?._id;
@@ -174,6 +231,7 @@ const ChatWindow = ({ onToggleUserInfo, onBack }) => {
       const shouldStartNewGroup =
         !prevMsg ||
         prevMsg.sender?._id !== msg.sender?._id ||
+        prevMsg.botName !== msg.botName ||
         new Date(msg.timestamp) - new Date(prevMsg.timestamp) > 5 * 60 * 1000 ||
         new Date(msg.timestamp).toDateString() !== new Date(prevMsg.timestamp).toDateString();
 
@@ -236,7 +294,9 @@ const ChatWindow = ({ onToggleUserInfo, onBack }) => {
     const nearBottom = container
       ? container.scrollHeight - container.scrollTop - container.clientHeight < 200
       : true;
-    if (!initialScrollDone || last?.sender?._id === currentUser._id || nearBottom) {
+    const mine = last?.sender?._id === currentUser._id && !last?.botName;
+    if (initialScrollDone && !mine && !nearBottom) setNewBelow((n) => n + 1);
+    if (!initialScrollDone || mine || nearBottom) {
       messagesEndRef.current?.scrollIntoView({
         behavior: initialScrollDone ? "smooth" : "auto",
       });
@@ -252,7 +312,35 @@ const ChatWindow = ({ onToggleUserInfo, onBack }) => {
     setPinIndex(0);
     lastMessageIdRef.current = null;
     stickToBottomRef.current = true;
+    setSelected(null);
+    setScrolledUp(false);
+    setNewBelow(0);
+    setFirstUnreadId(null);
+    setRemindFor(null);
+    markerDoneRef.current = null;
   }, [activeConversation?._id]);
+
+  // Remember where the unread messages started when the chat was opened.
+  useEffect(() => {
+    const id = activeConversation?._id;
+    if (!id || markerDoneRef.current === id || unreadMarker?.conversationId !== id) return;
+    if (!messages.length || (messages[0].conversation?._id || messages[0].conversation) !== id) return;
+    markerDoneRef.current = id;
+    let remaining = unreadMarker.count;
+    let first = null;
+    for (let i = messages.length - 1; i >= 0 && remaining > 0; i -= 1) {
+      if (messages[i].sender?._id !== currentUser._id) {
+        first = messages[i]._id;
+        remaining -= 1;
+      }
+    }
+    setFirstUnreadId(first);
+  }, [messages, unreadMarker, activeConversation?._id, currentUser._id]);
+
+  // A message waiting to be sent should be visible.
+  useEffect(() => {
+    if (outboxCount) messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [outboxCount]);
 
   const handleLoadOlder = useCallback(() => {
     if (!loadingOlderMessages && hasMoreOlderMessages && activeConversation && messages.length > 0) {
@@ -331,8 +419,96 @@ const ChatWindow = ({ onToggleUserInfo, onBack }) => {
   };
 
   const handleFileUpload = (file) => {
-    if (isBlocked || adminsOnlyBlocked) return toast.warning("Sending attachments is disabled.");
-    dispatch(uploadFileAction(file, activeConversation._id));
+    if (isBlocked || adminsOnlyBlocked || archived) return toast.warning("Sending attachments is disabled.");
+    return dispatch(uploadFileAction(file, activeConversation._id));
+  };
+
+  // Slash commands. Returns true when the input should be cleared.
+  const handleCommand = async ({ name, args }) => {
+    if (name === "remind") {
+      const parsed = parseReminder(args);
+      if (!parsed) {
+        toast.info("Try: /remind in 10m stand up");
+        return false;
+      }
+      return Boolean(
+        await dispatch(
+          createReminder({ conversationId: activeConversation._id, remindAt: parsed.when, note: parsed.note }),
+        ),
+      );
+    }
+    if (name === "poll") {
+      if (!args) {
+        setPollOpen(true);
+        return true;
+      }
+      const poll = parsePoll(args);
+      if (!poll) {
+        toast.info("Try: /poll Lunch? | Pizza | Salad");
+        return false;
+      }
+      try {
+        await dispatch(createPollAction({ conversationId: activeConversation._id, ...poll }));
+        return true;
+      } catch (err) {
+        toast.error(err.response?.data?.message || "Could not create the poll.");
+        return false;
+      }
+    }
+    if (name === "invite") {
+      const username = args.replace(/^@/, "").trim().toLowerCase();
+      if (!isGroup) {
+        toast.info("/invite works in groups and channels.");
+        return false;
+      }
+      if (!username) {
+        toast.info("Try: /invite @username");
+        return false;
+      }
+      try {
+        const { data } = await api.get(`/users?search=${encodeURIComponent(username)}`);
+        const person = (data.users || data).find((u) => u.username?.toLowerCase() === username);
+        if (!person) {
+          toast.error(`No user called @${username}.`);
+          return false;
+        }
+        await dispatch(addUserToGroup(activeConversation._id, person._id));
+        toast.success(`@${username} added.`);
+        return true;
+      } catch (err) {
+        toast.error(err.response?.data?.message || "Could not add them.");
+        return false;
+      }
+    }
+    return false;
+  };
+
+  const startHuddle = async () => {
+    try {
+      const { data } = await api.post(`/meetings/group/${activeConversation._id}`, { callType: "audio" });
+      navigate(`/meet/${data.code}?autoJoin=1`);
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Could not start the huddle.");
+    }
+  };
+
+  const toggleSelected = (message) =>
+    setSelected((list) =>
+      list.some((m) => m._id === message._id)
+        ? list.filter((m) => m._id !== message._id)
+        : list.length < MAX_FORWARD
+          ? [...list, message]
+          : list,
+    );
+
+  const jumpToLatest = async () => {
+    setNewBelow(0);
+    const newestId = activeConversation.lastMessage?._id;
+    // After jumping to old history the newest messages may not be loaded.
+    if (newestId && !messages.some((m) => m._id === newestId)) {
+      await dispatch(getConversationMessages(activeConversation._id));
+    }
+    setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }), 50);
   };
 
   const handleTyping = (t) => {
@@ -376,6 +552,10 @@ const ChatWindow = ({ onToggleUserInfo, onBack }) => {
     .filter(Boolean);
 
   const callDisabled = !isGroup && (isCallInProgress || isReceivingCall || isMakingCall);
+  const huddle = isChannel ? huddles[activeConversation._id] || activeGroupCall : null;
+  const huddleCount = huddle?.participantCount || 0;
+  const wallpaper = activeConversation.wallpaper || currentUser.chatWallpaper || "default";
+
   const headerName = isGroup
     ? activeConversation.name || "New group"
     : other?.firstName && other?.lastName
@@ -388,7 +568,26 @@ const ChatWindow = ({ onToggleUserInfo, onBack }) => {
 
   return (
     <>
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div
+        className="relative flex min-h-0 min-w-0 flex-1 flex-col"
+        onDragOver={(e) => {
+          if (!e.dataTransfer.types.includes("Files")) return;
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget) && setDragging(false)}
+        onDrop={(e) => {
+          if (!e.dataTransfer.types.includes("Files")) return;
+          e.preventDefault();
+          setDragging(false);
+          inputRef.current?.addFiles(e.dataTransfer.files);
+        }}
+      >
+        {dragging && (
+          <div className="pointer-events-none absolute inset-2 z-30 grid place-items-center rounded-3xl border-2 border-dashed border-accent bg-surface/90 text-sm font-semibold text-accent">
+            Drop files to attach them
+          </div>
+        )}
         <header className="safe-top flex shrink-0 items-center gap-0.5 px-2 py-2.5 sm:px-5 sm:py-3.5">
           {onBack && (
             <IconButton label="Back to chats" onClick={onBack} className="-ml-1">
@@ -409,9 +608,16 @@ const ChatWindow = ({ onToggleUserInfo, onBack }) => {
               ))}
             <span className="min-w-0">
               <span className="flex items-center gap-2">
+                {isChannel &&
+                  (activeConversation.visibility === "private" ? (
+                    <Lock size={17} className="shrink-0 text-muted" />
+                  ) : (
+                    <Hash size={18} className="shrink-0 text-muted" />
+                  ))}
                 <span className="truncate text-lg font-semibold tracking-tight text-ink sm:text-[22px]">
                   {headerName}
                 </span>
+                {archived && <Archive size={14} className="shrink-0 text-muted" />}
                 {activeConversation.isMuted && <BellOff size={14} className="shrink-0 text-muted" title="Muted" />}
                 {activeConversation.disappearingDuration > 0 && (
                   <Timer size={14} className="shrink-0 text-accent" title="Disappearing messages on" />
@@ -428,6 +634,7 @@ const ChatWindow = ({ onToggleUserInfo, onBack }) => {
                 ) : isGroup ? (
                   <span className="text-muted">
                     {activeConversation.members.length} members, {onlineCount} online
+                    {activeConversation.topic && ` · ${activeConversation.topic}`}
                   </span>
                 ) : (
                   other && (
@@ -437,6 +644,12 @@ const ChatWindow = ({ onToggleUserInfo, onBack }) => {
                         : other.lastSeen
                           ? `last seen ${new Date(other.lastSeen).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
                           : "offline"}
+                      {other.status?.text || other.status?.emoji ? (
+                        <span className="text-muted">
+                          {" · "}
+                          {other.status.emoji} {other.status.text}
+                        </span>
+                      ) : null}
                     </span>
                   )
                 )}
@@ -451,12 +664,25 @@ const ChatWindow = ({ onToggleUserInfo, onBack }) => {
           >
             <Search size={20} strokeWidth={1.8} />
           </IconButton>
-          <IconButton label={isGroup ? "Group voice call" : "Voice call"} onClick={() => handleCall("audio")} disabled={callDisabled}>
-            <Phone size={20} strokeWidth={1.8} />
-          </IconButton>
-          <IconButton label={isGroup ? "Group video call" : "Video call"} onClick={() => handleCall("video")} disabled={callDisabled}>
-            <Video size={21} strokeWidth={1.8} />
-          </IconButton>
+          {isGroupAdmin && !archived && (
+            <IconButton label="Add people" className="hidden sm:inline-flex" onClick={() => setAddPeopleOpen(true)}>
+              <UserPlus size={20} strokeWidth={1.8} />
+            </IconButton>
+          )}
+          {isChannel ? (
+            <IconButton label="Start or join huddle" onClick={startHuddle} disabled={archived}>
+              <Headphones size={20} strokeWidth={1.8} />
+            </IconButton>
+          ) : (
+            <>
+              <IconButton label={isGroup ? "Group voice call" : "Voice call"} onClick={() => handleCall("audio")} disabled={callDisabled}>
+                <Phone size={20} strokeWidth={1.8} />
+              </IconButton>
+              <IconButton label={isGroup ? "Group video call" : "Video call"} onClick={() => handleCall("video")} disabled={callDisabled}>
+                <Video size={21} strokeWidth={1.8} />
+              </IconButton>
+            </>
+          )}
           <IconButton label="More options" onClick={(e) => setAnchorEl(e.currentTarget)}>
             <MoreVertical size={20} strokeWidth={1.8} />
           </IconButton>
@@ -465,11 +691,30 @@ const ChatWindow = ({ onToggleUserInfo, onBack }) => {
             <MenuItem icon={<Info size={17} />} onClick={() => onToggleUserInfo && onToggleUserInfo()}>
               {isGroup ? "Files and members" : "Contact info"}
             </MenuItem>
-            {isGroup && (
-              <MenuItem icon={<Users size={17} />} onClick={() => setGroupInfoOpen(true)}>
-                Manage group
+            {isGroupAdmin && !archived && (
+              <MenuItem icon={<UserPlus size={17} />} onClick={() => setAddPeopleOpen(true)}>
+                Add people
               </MenuItem>
             )}
+            {isGroup && (
+              <MenuItem
+                icon={isChannel ? <Settings size={17} /> : <Users size={17} />}
+                onClick={() => setGroupInfoOpen(true)}
+              >
+                {isChannel ? "Channel settings" : "Manage group"}
+              </MenuItem>
+            )}
+            {isGroup &&
+              NOTIFY_OPTIONS.map((opt) => (
+                <MenuItem
+                  key={opt.value}
+                  icon={<AtSign size={16} />}
+                  selected={activeConversation.notifyLevel === opt.value}
+                  onClick={() => dispatch(setNotifyLevel(activeConversation._id, opt.value))}
+                >
+                  {opt.label}
+                </MenuItem>
+              ))}
             <MenuItem
               icon={activeConversation.isMuted ? <Bell size={17} /> : <BellOff size={17} />}
               onClick={() => dispatch(muteConversation(activeConversation._id, !activeConversation.isMuted))}
@@ -498,6 +743,25 @@ const ChatWindow = ({ onToggleUserInfo, onBack }) => {
               </>
             )}
             <MenuDivider />
+            <MenuItem icon={<ImageIcon size={17} />} onClick={() => setWallpaperOpen(true)}>
+              Wallpaper
+            </MenuItem>
+            <MenuItem
+              icon={<Download size={17} />}
+              onClick={() =>
+                dispatch(exportChat(activeConversation._id, "txt", titleOf(activeConversation, currentUser._id)))
+              }
+            >
+              Export chat (text)
+            </MenuItem>
+            <MenuItem
+              icon={<Download size={17} />}
+              onClick={() =>
+                dispatch(exportChat(activeConversation._id, "json", titleOf(activeConversation, currentUser._id)))
+              }
+            >
+              Export chat (JSON)
+            </MenuItem>
             <MenuItem icon={<Trash2 size={17} />} onClick={handleClearChat}>
               Clear chat
             </MenuItem>
@@ -518,7 +782,18 @@ const ChatWindow = ({ onToggleUserInfo, onBack }) => {
           </Menu>
         </header>
 
-        {activeGroupCall && (
+        {isChannel && huddleCount > 0 && (
+          <div className="mx-3 mb-2 flex items-center justify-between gap-3 rounded-2xl bg-success/15 px-4 py-2 text-sm sm:mx-5">
+            <span className="flex items-center gap-2 font-semibold text-ink">
+              <Headphones size={16} /> Huddle: {huddleCount} in the room
+            </span>
+            <Button size="sm" onClick={startHuddle}>
+              Join
+            </Button>
+          </div>
+        )}
+
+        {!isChannel && activeGroupCall && (
           <div className="mx-3 mb-2 flex items-center justify-between gap-3 rounded-2xl bg-success/15 px-4 py-2 text-sm sm:mx-5">
             <span className="font-semibold text-ink">
               Group {activeGroupCall.callType || "video"} call in progress ({activeGroupCall.participantCount || 1} in room)
@@ -625,9 +900,14 @@ const ChatWindow = ({ onToggleUserInfo, onBack }) => {
           </Alert>
         )}
 
-        {adminsOnlyBlocked && (
+        {adminsOnlyBlocked && !archived && (
           <Alert tone="info" className="mx-3 mt-2">
-            Only group admins can send messages in this group.
+            Only {isChannel ? "channel" : "group"} admins can send messages here.
+          </Alert>
+        )}
+        {archived && (
+          <Alert tone="info" className="mx-3 mt-2">
+            This channel is archived. You can read it, but not post.
           </Alert>
         )}
 
@@ -635,7 +915,10 @@ const ChatWindow = ({ onToggleUserInfo, onBack }) => {
           ref={containerRef}
           onScroll={(e) => {
             const el = e.currentTarget;
-            stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+            const fromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+            stickToBottomRef.current = fromBottom < 120;
+            setScrolledUp(fromBottom > 300);
+            if (fromBottom < 120) setNewBelow(0);
           }}
           onLoadCapture={() => {
             const el = containerRef.current;
@@ -645,7 +928,7 @@ const ChatWindow = ({ onToggleUserInfo, onBack }) => {
             const el = containerRef.current;
             if (el && stickToBottomRef.current) el.scrollTop = el.scrollHeight;
           }}
-          className="scroll-thin min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-4 sm:px-6"
+          className={`scroll-thin min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-4 sm:px-6 wallpaper-${wallpaper}`}
         >
           {loadingOlderMessages && (
             <div className="py-1">
@@ -675,10 +958,11 @@ const ChatWindow = ({ onToggleUserInfo, onBack }) => {
               <React.Fragment key={`${g.date}-${gi}`}>
                 {(gi === 0 || grouped[gi - 1].date !== g.date) && <DateSeparator date={g.date} />}
                 {g.messages.map((msg, mi) => (
+                  <React.Fragment key={msg._id || `m-${gi}-${mi}`}>
+                    {msg._id === firstUnreadId && <UnreadDivider />}
                   <MessageItem
-                    key={msg._id || `m-${gi}-${mi}`}
                     message={msg}
-                    isOwnMessage={msg.sender?._id === currentUser._id}
+                    isOwnMessage={msg.sender?._id === currentUser._id && !msg.botName}
                     isPinned={pinnedIds.has(String(msg._id))}
                     isAdmin={isGroupAdmin}
                     highlighted={highlightedId === msg._id}
@@ -688,15 +972,70 @@ const ChatWindow = ({ onToggleUserInfo, onBack }) => {
                     onShowReadBy={(m) => setReadByMsg(m)}
                     onReportMessage={(m) => setReportTarget({ user: m.sender, message: m })}
                     onMessageContact={(uid) => dispatch(accessOrCreateConversation(uid))}
+                    onOpenThread={(m) => dispatch(openThread(m._id, activeConversation._id))}
+                    onRemind={setRemindFor}
+                    onMarkUnread={(m) => {
+                      setFirstUnreadId(m._id);
+                      dispatch(markUnreadFrom(activeConversation._id, m._id));
+                    }}
+                    onStartSelect={(m) => setSelected([m])}
+                    selecting={selected !== null}
+                    selected={Boolean(selected?.some((m) => m._id === msg._id))}
+                    onToggleSelect={toggleSelected}
                   />
+                  </React.Fragment>
                 ))}
               </React.Fragment>
             ))
           )}
+          <PendingMessages conversationId={activeConversation._id} />
           <div ref={messagesEndRef} />
         </div>
 
+        {scrolledUp && (
+          <div className="relative z-10 h-0">
+            <button
+              type="button"
+              onClick={jumpToLatest}
+              aria-label="Jump to latest message"
+              className="absolute bottom-3 right-4 flex h-10 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-sm font-semibold text-accent shadow-float"
+            >
+              <ArrowDown size={17} />
+              {newBelow > 0 && `${newBelow} new`}
+            </button>
+          </div>
+        )}
+
+        {selected !== null && (
+          <div className="mx-2 mb-1 flex items-center gap-2 rounded-2xl bg-elevated px-3 py-2 sm:mx-4">
+            <IconButton size="sm" label="Cancel selection" onClick={() => setSelected(null)}>
+              <X size={17} />
+            </IconButton>
+            <span className="flex-1 text-sm font-semibold text-ink">{selected.length} selected</span>
+            <Button
+              size="sm"
+              variant="soft"
+              startIcon={<Forward size={15} />}
+              disabled={!selected.length}
+              onClick={() => setForwardOpen(true)}
+            >
+              Forward
+            </Button>
+            <Button
+              size="sm"
+              variant="danger-soft"
+              startIcon={<Trash2 size={15} />}
+              disabled={!selected.length}
+              onClick={() => setBulkDeleteOpen(true)}
+            >
+              Delete
+            </Button>
+          </div>
+        )}
+
         <MessageInput
+          ref={inputRef}
+          onCommand={handleCommand}
           conversation={activeConversation}
           replyTo={replyTo}
           onCancelReply={() => setReplyTo(null)}
@@ -707,10 +1046,79 @@ const ChatWindow = ({ onToggleUserInfo, onBack }) => {
           onOpenPoll={() => setPollOpen(true)}
           onOpenSchedule={(text) => setScheduleState({ open: true, text: text || "" })}
           onOpenShare={(tab) => setShareModal({ open: true, tab })}
-          disabled={isBlocked || adminsOnlyBlocked}
-          disabledReason={adminsOnlyBlocked ? "Only admins can post in this group" : undefined}
+          disabled={isBlocked || adminsOnlyBlocked || archived}
+          disabledReason={
+            archived ? "This channel is archived" : adminsOnlyBlocked ? "Only admins can post here" : undefined
+          }
         />
       </div>
+
+      {forwardOpen && (
+        <ForwardMessageModal
+          open
+          messageCount={selected?.length || 1}
+          onClose={() => setForwardOpen(false)}
+          onSelect={(targets) => {
+            setForwardOpen(false);
+            // Keep the original order, whatever order they were ticked in.
+            const ordered = [...selected].sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+            dispatch(forwardMessagesAction(ordered, targets));
+            setSelected(null);
+          }}
+        />
+      )}
+      <Modal
+        open={bulkDeleteOpen}
+        onClose={() => setBulkDeleteOpen(false)}
+        title={`Delete ${selected?.length || 0} message(s)?`}
+        size="sm"
+        mobileFull={false}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setBulkDeleteOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setBulkDeleteOpen(false);
+                dispatch(deleteMessages(selected, "me"));
+                setSelected(null);
+              }}
+            >
+              Delete for me
+            </Button>
+            {selected?.every((m) => m.sender?._id === currentUser._id) && (
+              <Button
+                variant="danger"
+                onClick={() => {
+                  setBulkDeleteOpen(false);
+                  dispatch(deleteMessages(selected, "everyone"));
+                  setSelected(null);
+                }}
+              >
+                Delete for everyone
+              </Button>
+            )}
+          </>
+        }
+      >
+        <p className="text-sm text-muted">You can delete for everyone only when every selected message is yours.</p>
+      </Modal>
+      {remindFor && <ReminderModal message={remindFor} onClose={() => setRemindFor(null)} />}
+      <WallpaperModal
+        open={wallpaperOpen}
+        onClose={() => setWallpaperOpen(false)}
+        conversation={activeConversation}
+      />
+
+      {isGroup && (
+        <AddMemberModal
+          open={addPeopleOpen}
+          onClose={() => setAddPeopleOpen(false)}
+          conversation={activeConversation}
+        />
+      )}
 
       {isGroup && (
         <GroupInfoModal

@@ -1,38 +1,37 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { useDispatch } from "react-redux";
-import { Check, Search } from "lucide-react";
+import { useDispatch, useSelector } from "react-redux";
+import { toast } from "react-toastify";
 import { addUserToGroup } from "../../redux/actions/chatActions";
-import { Alert, Avatar, Button, EmptyState, Input, Modal, cn } from "../ui";
+import { fetchFriends } from "../../redux/actions/friendRequestActions";
+import { Alert, Button, Modal } from "../ui";
+import PeoplePicker from "./PeoplePicker";
 
-const AddMemberModal = ({ open, onClose, conversation, allFriends }) => {
+const AddMemberModal = ({ open, onClose, conversation }) => {
   const dispatch = useDispatch();
   const [selectedUserIds, setSelectedUserIds] = useState([]);
-  const [searchTerm, setSearchTerm] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const friends = useSelector((state) => state.users.friends);
 
-  const memberIds = useMemo(
-    () => (conversation?.members || []).map((m) => m._id),
-    [conversation?.members],
+  // A workspace channel can only take people from that workspace.
+  const workspaceMembers = useSelector(
+    (state) => state.workspaces.list.find((w) => w._id === conversation?.workspace)?.members,
   );
 
   useEffect(() => {
-    if (!open) {
-      setSearchTerm("");
+    if (open) {
+      if (!conversation?.workspace) dispatch(fetchFriends());
+    } else {
       setSelectedUserIds([]);
       setError("");
     }
-  }, [open]);
+  }, [open, conversation?.workspace, dispatch]);
 
-  const available = useMemo(
-    () =>
-      (allFriends || []).filter(
-        (friend) =>
-          !memberIds.includes(friend._id) &&
-          friend.username.toLowerCase().includes(searchTerm.toLowerCase()),
-      ),
-    [allFriends, memberIds, searchTerm],
-  );
+  const available = useMemo(() => {
+    const memberIds = (conversation?.members || []).map((m) => m._id);
+    const candidates = conversation?.workspace ? (workspaceMembers || []).map((m) => m.user) : friends || [];
+    return candidates.filter((person) => !memberIds.includes(person._id));
+  }, [friends, workspaceMembers, conversation?.members, conversation?.workspace]);
 
   const toggle = (userId) =>
     setSelectedUserIds((prev) =>
@@ -47,6 +46,8 @@ const AddMemberModal = ({ open, onClose, conversation, allFriends }) => {
       for (const userId of selectedUserIds) {
         await dispatch(addUserToGroup(conversation._id, userId));
       }
+      const added = selectedUserIds.length;
+      toast.success(added === 1 ? "1 person added." : `${added} people added.`);
       onClose();
     } catch (err) {
       setError(err.response?.data?.message || err.message || "Failed to add members");
@@ -55,11 +56,13 @@ const AddMemberModal = ({ open, onClose, conversation, allFriends }) => {
     }
   };
 
+  const prefix = conversation?.isChannel ? "#" : "";
+
   return (
     <Modal
       open={open}
       onClose={onClose}
-      title={`Add to “${conversation?.name || "Group"}”`}
+      title={`Add people to ${prefix}${conversation?.name || "group"}`}
       size="sm"
       footer={
         <>
@@ -73,45 +76,16 @@ const AddMemberModal = ({ open, onClose, conversation, allFriends }) => {
       }
     >
       {error && <Alert className="mb-4">{error}</Alert>}
-      <Input
-        placeholder="Search friends"
-        aria-label="Search friends"
-        startIcon={<Search size={17} />}
-        value={searchTerm}
-        onChange={(e) => setSearchTerm(e.target.value)}
-        wrapperClassName="mb-3"
+      <PeoplePicker
+        people={available}
+        selected={selectedUserIds}
+        onToggle={toggle}
+        empty={
+          conversation?.workspace
+            ? "Everyone in this workspace is already here. To add someone else, invite them to the workspace first (workspace settings)."
+            : "All your friends are already here. Add more friends in People."
+        }
       />
-      {available.length === 0 ? (
-        <EmptyState title="No friends to add">
-          {searchTerm ? "No friends match your search." : "All your friends are already in this group."}
-        </EmptyState>
-      ) : (
-        <ul className="-mx-2 flex flex-col">
-          {available.map((friend) => {
-            const selected = selectedUserIds.includes(friend._id);
-            return (
-              <li key={friend._id}>
-                <button
-                  type="button"
-                  onClick={() => toggle(friend._id)}
-                  className="flex w-full items-center gap-3 rounded-2xl px-2 py-2 text-left transition hover:bg-elevated"
-                >
-                  <Avatar src={friend.avatar} name={friend.username} size={40} />
-                  <span className="flex-1 truncate font-medium text-ink">{friend.username}</span>
-                  <span
-                    className={cn(
-                      "grid h-6 w-6 place-items-center rounded-full border-2 transition",
-                      selected ? "border-accent bg-accent text-on-accent" : "border-line",
-                    )}
-                  >
-                    {selected && <Check size={14} strokeWidth={3} />}
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
     </Modal>
   );
 };

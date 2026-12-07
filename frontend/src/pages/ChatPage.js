@@ -5,9 +5,11 @@ import ConversationList from "../components/Chat/ConversationList";
 import ChatWindow from "../components/Chat/ChatWindow";
 import ConversationInfoPanel from "../components/Chat/ConversationInfoPanel";
 import CreateGroupModal from "../components/Chat/CreateGroupModal";
+import ThreadPanel from "../components/Chat/ThreadPanel";
 import ErrorBoundary from "../components/ErrorBoundary";
 import { Drawer } from "../components/ui";
 import { useBreakpoints } from "../hooks/useMediaQuery";
+import { closeThread } from "../redux/actions/threadActions";
 import {
   fetchConversations,
   setActiveConversation,
@@ -33,6 +35,7 @@ const ChatPage = () => {
   const { conversations, activeConversation } = useSelector((s) => s.chat);
   const { user: currentUser, isAuthenticated } = useSelector((s) => s.auth);
   const { friends, blockedUsers } = useSelector((s) => s.users);
+  const threadOpen = useSelector((s) => Boolean(s.thread.rootId));
 
   const [isCreateGroupOpen, setCreateGroupOpen] = useState(false);
   // Wide screens show the info column by default; smaller ones open a drawer.
@@ -52,7 +55,12 @@ const ChatPage = () => {
     setDrawerOpen(false);
   }, [activeConversation?._id]);
 
-  const toggleInfo = () => (isWide ? setInfoDocked((v) => !v) : setDrawerOpen((v) => !v));
+  const toggleInfo = () => {
+    // The thread and the info panel share the right-hand column.
+    if (threadOpen) dispatch(closeThread());
+    if (isWide) setInfoDocked((v) => threadOpen || !v);
+    else setDrawerOpen((v) => !v);
+  };
   const closeInfo = () => (isWide ? setInfoDocked(false) : setDrawerOpen(false));
 
   const handleSelect = (conversation) => {
@@ -134,7 +142,27 @@ const ChatPage = () => {
       )}
 
       {/* Info column: docked on wide screens, slide-over elsewhere */}
-      {isWide && infoDocked && activeConversation && (
+      {isWide && threadOpen && activeConversation && (
+        <aside className="min-h-0 w-[320px] shrink-0 animate-slide-in-right xl:w-[380px]">
+          <ErrorBoundary>
+            <ThreadPanel />
+          </ErrorBoundary>
+        </aside>
+      )}
+      {!isWide && (
+        <Drawer
+          open={threadOpen && Boolean(activeConversation)}
+          onClose={() => dispatch(closeThread())}
+          label="Thread"
+        >
+          <div className="h-full bg-canvas p-1.5">
+            <ErrorBoundary>
+              <ThreadPanel />
+            </ErrorBoundary>
+          </div>
+        </Drawer>
+      )}
+      {isWide && !threadOpen && infoDocked && activeConversation && (
         <aside className="min-h-0 w-[260px] shrink-0 animate-slide-in-right xl:w-[300px]">
           {infoPanel}
         </aside>

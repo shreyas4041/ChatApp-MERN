@@ -22,11 +22,15 @@ const authResponse = (user, token) => ({
   avatar: user.avatar,
   gender: user.gender,
   role: user.role,
+  status: user.status || { text: "", emoji: "" },
+  chatFolders: user.chatFolders || [],
+  chatWallpaper: user.chatWallpaper || "default",
   accountStatus: user.accountStatus,
   privacy: user.privacy || {
     showOnlineStatus: "everyone",
     showLastSeen: "everyone",
     sendReadReceipts: true,
+    dnd: { enabled: false, start: "22:00", end: "07:00" },
   },
   token,
 });

@@ -1,5 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import EmojiPicker, { EmojiStyle, Theme } from "emoji-picker-react";
+import React, { useEffect, useImperativeHandle, useRef, useState } from "react";
+import EmojiPicker from "./EmojiPicker";
+import useCustomEmojis from "../../hooks/useCustomEmojis";
+import { SLASH_COMMANDS, parseSlashCommand } from "../../utils/slashCommands";
 import { useDispatch, useSelector } from "react-redux";
 import { toast } from "react-toastify";
 import {
@@ -24,8 +26,10 @@ import {
 import api from "../../api";
 import { saveConversationDraft } from "../../redux/actions/chatActions";
 import { loadLocalDraft, saveLocalDraft } from "../../utils/drafts";
-import { Avatar, IconButton, Menu, MenuItem, Popover, Tabs, cn } from "../ui";
+import { IconButton, Menu, MenuItem, Popover, Tabs, cn } from "../ui";
 import VoicePlayer from "./VoicePlayer";
+import MentionList, { useMentionCandidates } from "./MentionList";
+import { mentionQueryAt } from "../../utils/mentions";
 
 const fileIconFor = (file) => {
   const type = file?.type || "";
@@ -41,6 +45,8 @@ const formatSize = (bytes) =>
 const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
 const WAVE_BARS = 20;
+const MAX_FILES = 10;
+const MAX_FILE_BYTES = 25 * 1024 * 1024;
 
 const useVoiceRecorder = (onDone) => {
   const [recording, setRecording] = useState(false);
@@ -189,7 +195,7 @@ const useVoiceRecorder = (onDone) => {
   };
 };
 
-const MessageInput = ({
+const MessageInput = React.forwardRef(({
   conversation,
   replyTo,
   onCancelReply,
@@ -200,14 +206,15 @@ const MessageInput = ({
   onOpenPoll,
   onOpenSchedule,
   onOpenShare,
+  onCommand,
   disabled,
   disabledReason,
-}) => {
+}, ref) => {
   const dispatch = useDispatch();
-  const themeMode = useSelector((state) => state.theme.mode);
+  const customEmojis = useCustomEmojis(conversation);
   const currentUser = useSelector((state) => state.auth.user);
   const [message, setMessage] = useState("");
-  const [stagedFile, setStagedFile] = useState(null);
+  const [stagedFiles, setStagedFiles] = useState([]);
   const [emojiAnchor, setEmojiAnchor] = useState(null);
   const [plusAnchor, setPlusAnchor] = useState(null);
   const [pickerTab, setPickerTab] = useState("emoji");
@@ -222,6 +229,27 @@ const MessageInput = ({
   const holdStartedRef = useRef(0);
   const voice = useVoiceRecorder(onFileUpload);
   const convId = conversation?._id;
+
+  // Used by the file picker, paste, and drag-and-drop onto the chat.
+  const addFiles = (list) => {
+    if (disabled) return;
+    const incoming = Array.from(list || []);
+    const small = incoming.filter((f) => f.size <= MAX_FILE_BYTES);
+    if (small.length < incoming.length) toast.warning("Files over 25 MB were skipped.");
+    setStagedFiles((current) => {
+      const next = [...current, ...small];
+      if (next.length > MAX_FILES) toast.warning(`You can send ${MAX_FILES} files at a time.`);
+      return next.slice(0, MAX_FILES);
+    });
+  };
+  useImperativeHandle(ref, () => ({ addFiles }));
+
+  const handlePaste = (e) => {
+    const files = Array.from(e.clipboardData?.files || []);
+    if (!files.length) return;
+    e.preventDefault();
+    addFiles(files);
+  };
 
   // Release after holding >450ms sends immediately; a quick tap locks hands-free recording.
   useEffect(() => {
@@ -252,6 +280,7 @@ const MessageInput = ({
       onRestoreReply?.(local.replyTo || conversation.draftReplyTo);
     }
     setMentionQuery(null);
+    setStagedFiles([]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [convId]);
 
@@ -287,22 +316,31 @@ const MessageInput = ({
     return () => clearTimeout(timer);
   }, [emojiAnchor, pickerTab, gifQuery]);
 
-  const mentionCandidates = useMemo(() => {
-    if (mentionQuery === null || !conversation?.isGroupChat) return [];
-    const q = mentionQuery.toLowerCase();
-    return (conversation.members || [])
-      .filter((m) => m._id !== currentUser?._id && m.username?.toLowerCase().includes(q))
-      .slice(0, 6);
-  }, [mentionQuery, conversation, currentUser?._id]);
+  const mentionCandidates = useMentionCandidates(mentionQuery, conversation);
+
+  // "/rem" shows matching commands.
+  const commandHints = /^\/[a-z]*$/i.test(message)
+    ? SLASH_COMMANDS.filter((c) => `/${c.name}`.startsWith(message.toLowerCase()))
+    : [];
+
+  // Ctrl/Cmd+B and +I wrap the selection in formatting marks.
+  const wrapSelection = (mark) => {
+    const el = textareaRef.current;
+    if (!el) return;
+    const { selectionStart: start, selectionEnd: end } = el;
+    setMessage(message.slice(0, start) + mark + message.slice(start, end) + mark + message.slice(end));
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(start + mark.length, end + mark.length);
+    });
+  };
 
   const detectMention = (text, cursorPos) => {
     if (!conversation?.isGroupChat) {
       setMentionQuery(null);
       return;
     }
-    const before = text.slice(0, cursorPos ?? text.length);
-    const match = before.match(/(?:^|\s)@([a-zA-Z0-9_.-]*)$/);
-    setMentionQuery(match ? match[1] : null);
+    setMentionQuery(mentionQueryAt(text, cursorPos ?? text.length));
   };
 
   const insertMention = (username) => {
@@ -330,16 +368,20 @@ const MessageInput = ({
     }
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e?.preventDefault();
-    const text = message.trim();
-    if ((!text && !stagedFile) || disabled) return;
+    let text = message.trim();
+    const files = stagedFiles;
+    if ((!text && !files.length) || disabled) return;
 
-    if (text) onSendMessage(text, "text");
-    if (stagedFile) onFileUpload(stagedFile);
+    const command = onCommand && !files.length ? parseSlashCommand(text) : null;
+    if (command?.name === "shrug") text = `${command.args} ¯\\_(ツ)_/¯`.trim();
+    else if (command && !(await onCommand(command))) return; // keep the text to fix it
+
+    if (text && (!command || command.name === "shrug")) onSendMessage(text, "text");
 
     setMessage("");
-    setStagedFile(null);
+    setStagedFiles([]);
     setMentionQuery(null);
     saveLocalDraft(currentUser?._id, convId, "", null);
     dispatch(saveConversationDraft(convId, "", null));
@@ -349,9 +391,21 @@ const MessageInput = ({
       clearTimeout(typingTimeoutRef.current);
     }
     textareaRef.current?.focus();
+    // One after another, so they arrive in order.
+    for (const file of files) await onFileUpload(file);
   };
 
   const handleKeyDown = (e) => {
+    if ((e.ctrlKey || e.metaKey) && ["b", "i"].includes(e.key.toLowerCase())) {
+      e.preventDefault();
+      wrapSelection(e.key.toLowerCase() === "b" ? "**" : "_");
+      return;
+    }
+    if (commandHints.length > 0 && e.key === "Tab") {
+      e.preventDefault();
+      setMessage(`/${commandHints[0].name} `);
+      return;
+    }
     if (mentionCandidates.length > 0 && e.key === "Tab") {
       e.preventDefault();
       insertMention(mentionCandidates[0].username);
@@ -363,7 +417,7 @@ const MessageInput = ({
     }
   };
 
-  const insertEmoji = ({ emoji }) => {
+  const insertEmoji = (emoji) => {
     const el = textareaRef.current;
     const start = el?.selectionStart ?? message.length;
     const end = el?.selectionEnd ?? message.length;
@@ -375,25 +429,26 @@ const MessageInput = ({
     });
   };
 
-  const hasContent = Boolean(message.trim() || stagedFile);
-  const StagedIcon = stagedFile ? fileIconFor(stagedFile) : null;
+  const hasContent = Boolean(message.trim() || stagedFiles.length);
 
   return (
     <div className="relative shrink-0 px-2 pb-[max(8px,env(safe-area-inset-bottom))] pt-1 sm:px-4 sm:pb-4">
-      {mentionCandidates.length > 0 && (
-        <div className="mb-2 max-w-xs rounded-2xl border border-line bg-surface p-1.5 shadow-soft">
-          {mentionCandidates.map((m) => (
+      <MentionList candidates={mentionCandidates} onPick={insertMention} />
+
+      {commandHints.length > 0 && (
+        <div className="mb-2 max-w-md rounded-2xl border border-line bg-surface p-1.5 shadow-soft">
+          {commandHints.map((c) => (
             <button
-              key={m._id}
+              key={c.name}
               type="button"
-              onClick={() => insertMention(m.username)}
-              className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-sm hover:bg-elevated"
+              onClick={() => {
+                setMessage(`/${c.name} `);
+                textareaRef.current?.focus();
+              }}
+              className="flex w-full items-baseline gap-3 rounded-xl px-2.5 py-1.5 text-left hover:bg-elevated"
             >
-              <Avatar src={m.avatar} name={m.username} size={26} />
-              <span className="font-semibold text-ink">@{m.username}</span>
-              <span className="truncate text-xs text-muted">
-                {m.firstName} {m.lastName}
-              </span>
+              <span className="font-mono text-xs font-semibold text-ink">{c.usage}</span>
+              <span className="truncate text-xs text-muted">{c.help}</span>
             </button>
           ))}
         </div>
@@ -416,26 +471,30 @@ const MessageInput = ({
         </div>
       )}
 
-      {stagedFile && (
-        <div className="mb-2 flex animate-fade-in items-center gap-3 rounded-2xl bg-elevated px-3 py-2">
-          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-surface text-accent">
-            <StagedIcon size={18} />
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-medium text-ink">{stagedFile.name}</p>
-            <p className="text-xs text-muted">{formatSize(stagedFile.size)}</p>
-          </div>
-          <IconButton
-            size="sm"
-            label="Remove attachment"
-            onClick={() => {
-              setStagedFile(null);
-              if (fileInputRef.current) fileInputRef.current.value = null;
-            }}
-          >
-            <X size={16} />
-          </IconButton>
-        </div>
+      {stagedFiles.length > 0 && (
+        <ul className="scroll-thin mb-2 flex max-h-40 animate-fade-in flex-col gap-1.5 overflow-y-auto">
+          {stagedFiles.map((file, index) => {
+            const Icon = fileIconFor(file);
+            return (
+              <li key={`${file.name}-${index}`} className="flex items-center gap-3 rounded-2xl bg-elevated px-3 py-2">
+                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-surface text-accent">
+                  <Icon size={18} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium text-ink">{file.name}</p>
+                  <p className="text-xs text-muted">{formatSize(file.size)}</p>
+                </div>
+                <IconButton
+                  size="sm"
+                  label="Remove attachment"
+                  onClick={() => setStagedFiles((list) => list.filter((_, i) => i !== index))}
+                >
+                  <X size={16} />
+                </IconButton>
+              </li>
+            );
+          })}
+        </ul>
       )}
 
       {voice.recording ? (
@@ -497,9 +556,13 @@ const MessageInput = ({
           <input
             ref={fileInputRef}
             type="file"
+            multiple
             hidden
             disabled={disabled}
-            onChange={(e) => e.target.files[0] && setStagedFile(e.target.files[0])}
+            onChange={(e) => {
+              addFiles(e.target.files);
+              e.target.value = null;
+            }}
           />
 
           <textarea
@@ -508,6 +571,7 @@ const MessageInput = ({
             value={message}
             onChange={handleChange}
             onKeyDown={handleKeyDown}
+            onPaste={handlePaste}
             disabled={disabled}
             placeholder={
               disabled
@@ -577,16 +641,7 @@ const MessageInput = ({
             ]}
           />
           {pickerTab === "emoji" ? (
-            <EmojiPicker
-              onEmojiClick={insertEmoji}
-              theme={themeMode === "dark" ? Theme.DARK : Theme.LIGHT}
-              emojiStyle={EmojiStyle.NATIVE}
-              searchDisabled
-              skinTonesDisabled
-              previewConfig={{ showPreview: false }}
-              height={320}
-              width="100%"
-            />
+            <EmojiPicker onPick={insertEmoji} customEmojis={customEmojis} />
           ) : (
             <div className="flex flex-col gap-2">
               <input
@@ -636,6 +691,7 @@ const MessageInput = ({
       </Popover>
     </div>
   );
-};
+});
+MessageInput.displayName = "MessageInput";
 
 export default MessageInput;

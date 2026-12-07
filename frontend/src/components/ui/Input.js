@@ -72,8 +72,8 @@ export const Textarea = React.forwardRef(
 Textarea.displayName = "Textarea";
 
 export const Select = React.forwardRef(
-  ({ label, hint, error, className, children, id, ...rest }, ref) => (
-    <Field label={label} hint={hint} error={error} htmlFor={id || rest.name}>
+  ({ label, hint, error, className, wrapperClassName, children, id, ...rest }, ref) => (
+    <Field label={label} hint={hint} error={error} htmlFor={id || rest.name} className={wrapperClassName}>
       <select
         ref={ref}
         id={id || rest.name}

@@ -1,4 +1,5 @@
 const CallLog = require("../models/CallLog");
+const CallQualityReport = require("../models/CallQualityReport");
 const { serializeForUser, populateLog } = require("../services/callLogService");
 const { emitToUsers } = require("../socketSetup");
 const { isValidObjectId } = require("../utils/validation");
@@ -74,4 +75,27 @@ exports.clearCallHistory = async (req, res) => {
   );
   emitToUsers([req.user._id], "callHistoryCleared", {});
   res.json({ message: "Call history cleared" });
+};
+
+// POST /api/calls/quality
+exports.submitCallQuality = async (req, res) => {
+  const b = req.body || {};
+  const kind = b.kind === "meeting" ? "meeting" : "call";
+  const report = await CallQualityReport.create({
+    user: req.user._id,
+    kind,
+    refId: typeof b.refId === "string" ? b.refId.slice(0, 80) : undefined,
+    durationSec: Number(b.durationSec) || 0,
+    avgRttMs: Number.isFinite(Number(b.avgRttMs)) ? Number(b.avgRttMs) : undefined,
+    maxRttMs: Number.isFinite(Number(b.maxRttMs)) ? Number(b.maxRttMs) : undefined,
+    packetLossPct: Number.isFinite(Number(b.packetLossPct)) ? Number(b.packetLossPct) : undefined,
+    jitterMs: Number.isFinite(Number(b.jitterMs)) ? Number(b.jitterMs) : undefined,
+    outgoingKbps: Number.isFinite(Number(b.outgoingKbps)) ? Number(b.outgoingKbps) : undefined,
+    incomingKbps: Number.isFinite(Number(b.incomingKbps)) ? Number(b.incomingKbps) : undefined,
+    candidateType: typeof b.candidateType === "string" ? b.candidateType.slice(0, 30) : undefined,
+    connectionFailed: Boolean(b.connectionFailed),
+    participants: Number(b.participants) || (kind === "call" ? 2 : 1),
+    userAgent: (req.headers["user-agent"] || "").slice(0, 300),
+  });
+  res.status(201).json({ _id: report._id });
 };

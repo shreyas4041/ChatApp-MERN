@@ -11,11 +11,13 @@ const {
   getUnseenMissedCount,
   markCallsSeen,
   getIceServers,
+  submitCallQuality,
 } = wrapController(callControllerModule);
 const router = express.Router();
 
 router.get("/", protect, getCallHistory);
 router.get("/ice-servers", protect, getIceServers);
+router.post("/quality", protect, submitCallQuality);
 router.get("/unseen-count", protect, getUnseenMissedCount);
 router.post("/seen", protect, markCallsSeen);
 router.delete("/", protect, messageMutationLimiter, clearCallHistory);

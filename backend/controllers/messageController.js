@@ -6,12 +6,13 @@ const { scheduleFileCleanup } = require("../services/fileCleanupService");
 const {
   populateMessageQuery,
   createAndBroadcastMessage,
+  refreshThread,
 } = require("../services/messageService");
+const MessageReminder = require("../models/MessageReminder");
+const { isValidReaction } = require("../utils/emoji");
 const { fetchLinkPreview } = require("../services/linkPreviewService");
 const { SENDER_FIELDS, idOf, isGroupAdmin } = require("../utils/conversationService");
 const { escapeRegex, isValidObjectId, isNonEmptyString } = require("../utils/validation");
-
-const ALLOWED_REACTIONS = ["❤️", "😂", "😮", "😢", "👍", "👎"];
 
 const CURATED_GIFS = [
   { id: "gif-wave", title: "Wave Hello", url: "https://media.giphy.com/media/v1.Y2lkPTc5MGI3NjExN3h4cDZ3cXJ0ZTRxYXoxY3Q3a3Z2M3p3M3h4cDZ3cXJ0ZTRxYXoxJmVwPXYxX2dpZnNfc2VhcmNoJmN0PWc/3o7abB06u9bNzA8lu8/giphy.gif", previewText: "👋 Hello!" },
@@ -82,6 +83,7 @@ exports.deleteMessage = async (req, res) => {
     const { getUserSettings } = require("../utils/conversationService");
     const clearedBefore = getUserSettings(fullConv, req.user._id).clearedBefore;
     const latestQuery = {
+      threadRoot: null,
       conversation: conversation._id,
       deletedFor: { $ne: req.user._id },
     };
@@ -111,8 +113,24 @@ exports.deleteMessage = async (req, res) => {
   await Message.findByIdAndDelete(message._id);
   if (message.fileUrl) scheduleFileCleanup(message.fileUrl);
 
+  if (message.threadRoot) {
+    const thread = await refreshThread(message.threadRoot);
+    emitToUsers(conversation.members, "threadUpdated", {
+      conversationId: conversation._id,
+      rootId: message.threadRoot,
+      deletedId: message._id,
+      ...thread,
+    });
+    return res.status(200).json({ message: "Message deleted successfully", scope: "everyone" });
+  }
+  if (message.replyCount > 0) {
+    const replies = await Message.find({ threadRoot: message._id }).select("fileUrl");
+    await Message.deleteMany({ threadRoot: message._id });
+    scheduleFileCleanup(replies.map((r) => r.fileUrl).filter(Boolean));
+  }
+
   const lastMessage = await populateMessageQuery(
-    Message.findOne({ conversation: conversation._id }).sort({ timestamp: -1 }),
+    Message.findOne({ conversation: conversation._id, threadRoot: null }).sort({ timestamp: -1 }),
   );
   await Conversation.updateOne(
     { _id: conversation._id },
@@ -167,7 +185,7 @@ exports.updateMessage = async (req, res) => {
 
 exports.addReaction = async (req, res) => {
   const { emoji } = req.body || {};
-  if (!ALLOWED_REACTIONS.includes(emoji)) {
+  if (!isValidReaction(emoji)) {
     return res.status(400).json({ message: "Invalid emoji" });
   }
 
@@ -490,4 +508,120 @@ exports.searchGifsAndStickers = async (req, res) => {
     : CURATED_STICKERS;
 
   res.json({ gifs, stickers: stickers.length ? stickers : CURATED_STICKERS });
+};
+
+// GET /api/messages/:messageId/thread
+exports.getThread = async (req, res) => {
+  const access = await getAccessibleMessage(req, res);
+  if (!access) return;
+  const rootId = access.message.threadRoot || access.message._id;
+
+  const visible = {
+    deletedFor: { $ne: req.user._id },
+    $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }],
+  };
+  const [root, replies] = await Promise.all([
+    populateMessage(Message.findOne({ _id: rootId, ...visible })).lean(),
+    populateMessage(
+      Message.find({ threadRoot: rootId, ...visible }).sort({ timestamp: 1 }).limit(500),
+    ).lean(),
+  ]);
+  if (!root) return res.status(404).json({ message: "Thread not found" });
+  res.json({ root, replies });
+};
+
+// GET /api/messages/activity — my mentions and the threads I take part in.
+exports.getActivity = async (req, res) => {
+  const me = req.user._id;
+  const myConvs = await Conversation.find({ members: me }).select("_id").lean();
+  const base = {
+    conversation: { $in: myConvs.map((c) => c._id) },
+    deletedFor: { $ne: me },
+    $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }],
+  };
+  const [mentions, threads] = await Promise.all([
+    populateMessage(
+      Message.find({ ...base, mentions: me, sender: { $ne: me } })
+        .sort({ timestamp: -1 })
+        .limit(50),
+    ).lean(),
+    populateMessage(
+      Message.find({ ...base, threadParticipants: me, replyCount: { $gt: 0 } })
+        .sort({ lastReplyAt: -1 })
+        .limit(50),
+    ).lean(),
+  ]);
+  res.json({ mentions, threads });
+};
+
+const REMINDER_LIMIT_MS = 365 * 24 * 3600 * 1000;
+
+// POST /api/messages/reminders  { messageId?, conversationId?, remindAt, note? }
+exports.createReminder = async (req, res) => {
+  const { messageId, conversationId, remindAt, note } = req.body || {};
+  const when = new Date(remindAt);
+  if (
+    !remindAt ||
+    Number.isNaN(when.getTime()) ||
+    when.getTime() <= Date.now() ||
+    when.getTime() > Date.now() + REMINDER_LIMIT_MS
+  ) {
+    return res.status(400).json({ message: "Pick a time in the future (up to a year)." });
+  }
+
+  let message = null;
+  if (messageId) {
+    if (!isValidObjectId(messageId)) {
+      return res.status(400).json({ message: "Invalid message ID" });
+    }
+    message = await Message.findById(messageId).select("conversation content type");
+    if (!message) return res.status(404).json({ message: "Message not found" });
+  }
+  const targetConversation = message ? message.conversation : conversationId;
+  if (!isValidObjectId(targetConversation)) {
+    return res.status(400).json({ message: "A conversation is required." });
+  }
+  if (!(await Conversation.exists({ _id: targetConversation, members: req.user._id }))) {
+    return res.status(403).json({ message: "Not a member of this conversation" });
+  }
+
+  const cleanNote = typeof note === "string" ? note.trim().slice(0, 200) : "";
+  if (!message && !cleanNote) {
+    return res.status(400).json({ message: "Say what to remind you about." });
+  }
+  if ((await MessageReminder.countDocuments({ user: req.user._id, status: "pending" })) >= 100) {
+    return res.status(400).json({ message: "You already have 100 reminders waiting." });
+  }
+
+  const reminder = await MessageReminder.create({
+    user: req.user._id,
+    message: message?._id || null,
+    conversation: targetConversation,
+    remindAt: when,
+    note: cleanNote,
+  });
+  res.status(201).json(reminder);
+};
+
+// GET /api/messages/reminders
+exports.listReminders = async (req, res) => {
+  const reminders = await MessageReminder.find({ user: req.user._id, status: "pending" })
+    .populate("message", "content type fileName threadRoot")
+    .populate("conversation", "name isGroupChat isChannel")
+    .sort({ remindAt: 1 });
+  res.json(reminders);
+};
+
+// DELETE /api/messages/reminders/:reminderId
+exports.cancelReminder = async (req, res) => {
+  const { reminderId } = req.params;
+  if (!isValidObjectId(reminderId)) {
+    return res.status(400).json({ message: "Invalid reminder ID." });
+  }
+  const reminder = await MessageReminder.findOneAndUpdate(
+    { _id: reminderId, user: req.user._id, status: "pending" },
+    { $set: { status: "cancelled" } },
+  );
+  if (!reminder) return res.status(404).json({ message: "Reminder not found." });
+  res.json({ _id: reminder._id });
 };

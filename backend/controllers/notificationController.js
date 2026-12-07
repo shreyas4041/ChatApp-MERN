@@ -45,6 +45,17 @@ const deleteAllNotifications = async (req, res) => {
   res.status(200).json({ message: "All notifications deleted" });
 };
 
+const deleteNotification = async (req, res) => {
+  const { notificationId } = req.params;
+  if (!isValidObjectId(notificationId)) {
+    return res.status(400).json({ message: "Invalid notification id" });
+  }
+  const removed = await Notification.findOneAndDelete({ _id: notificationId, recipient: req.user._id });
+  if (!removed) return res.status(404).json({ message: "Notification not found" });
+  emitToUsers([req.user._id], "notificationRemoved", { notificationId });
+  res.json({ notificationId });
+};
+
 const getVapidPublicKey = async (_req, res) => {
   const { publicKey } = getVapidKeys();
   res.json({ publicKey });
@@ -90,6 +101,7 @@ module.exports = {
   getNotifications,
   markAsRead,
   deleteAllNotifications,
+  deleteNotification,
   getVapidPublicKey,
   subscribePush,
   unsubscribePush,

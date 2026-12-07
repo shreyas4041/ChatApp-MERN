@@ -18,12 +18,19 @@ const meetingSchema = new mongoose.Schema(
       enum: ["audio", "video"],
       default: "video",
     },
+    // A drop-in voice room inside a channel.
+    isHuddle: { type: Boolean, default: false },
     waitingRoomEnabled: {
       type: Boolean,
       default: false,
     },
     // null = instant meeting (starts now, ends when everyone has left).
     scheduledFor: { type: Date, default: null },
+    recurrence: {
+      type: String,
+      enum: ["none", "daily", "weekly"],
+      default: "none",
+    },
     status: {
       type: String,
       enum: ["scheduled", "live", "ended", "cancelled"],
@@ -31,6 +38,18 @@ const meetingSchema = new mongoose.Schema(
     },
     startedAt: Date,
     endedAt: Date,
+    attendance: [
+      {
+        _id: false,
+        user: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+        username: String,
+        firstName: String,
+        lastName: String,
+        joinedAt: Date,
+        leftAt: Date,
+        durationSeconds: { type: Number, default: 0 },
+      },
+    ],
   },
   { timestamps: true },
 );

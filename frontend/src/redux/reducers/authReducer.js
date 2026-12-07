@@ -11,6 +11,7 @@ import {
   CLEAR_AUTH_ERROR,
   USER_UPDATE_PROFILE_SUCCESS,
   USER_PRIVACY_UPDATED,
+  USER_PREFERENCES_UPDATED,
 } from "../types";
 
 const initialState = {
@@ -47,6 +48,13 @@ export default function authReducer(state = initialState, action) {
       return {
         ...state,
         user: state.user ? { ...state.user, privacy: payload } : state.user,
+      };
+
+    // Status, chat folders and wallpaper.
+    case USER_PREFERENCES_UPDATED:
+      return {
+        ...state,
+        user: state.user ? { ...state.user, ...payload } : state.user,
       };
 
     case REGISTER_SUCCESS:

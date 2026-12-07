@@ -146,3 +146,29 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ===== Chat wallpapers ===== */
+.wallpaper-dots {
+  background-image: radial-gradient(rgb(var(--accent) / 0.18) 1.2px, transparent 1.2px);
+  background-size: 18px 18px;
+}
+.wallpaper-grid {
+  background-image: linear-gradient(rgb(var(--accent) / 0.08) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(var(--accent) / 0.08) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+.wallpaper-lines {
+  background-image: repeating-linear-gradient(135deg, rgb(var(--accent) / 0.07) 0 2px, transparent 2px 14px);
+}
+.wallpaper-dawn {
+  background-image: linear-gradient(160deg, rgb(251 146 60 / 0.2), rgb(244 114 182 / 0.14) 60%, transparent);
+}
+.wallpaper-ocean {
+  background-image: linear-gradient(160deg, rgb(14 165 233 / 0.2), rgb(99 102 241 / 0.14) 60%, transparent);
+}
+.wallpaper-forest {
+  background-image: linear-gradient(160deg, rgb(16 185 129 / 0.2), rgb(132 204 22 / 0.12) 60%, transparent);
+}
+.wallpaper-dusk {
+  background-image: linear-gradient(160deg, rgb(139 92 246 / 0.24), rgb(236 72 153 / 0.14) 60%, transparent);
+}

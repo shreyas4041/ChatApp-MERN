@@ -2,14 +2,20 @@ const crypto = require("crypto");
 const Meeting = require("../models/Meeting");
 const Conversation = require("../models/Conversation");
 const User = require("../models/User");
-const { notifyMany, notify, cancelScheduledNotifications } = require("../services/notificationService");
+const { notifyMany } = require("../services/notificationService");
+const {
+  scheduleReminders,
+  cancelReminders,
+  rollRecurringMeeting,
+  closeAttendance,
+  announceHuddle,
+} = require("../services/meetingService");
 const { getIo, emitToUsers } = require("../socketSetup");
 const rooms = require("../socket/meetingRooms");
 const { endUserCallForEscalation } = require("../socket/callHandlers");
 const { SENDER_FIELDS, idOf, isMember } = require("../utils/conversationService");
 const { isValidObjectId, isNonEmptyString } = require("../utils/validation");
 
-const REMINDER_LEAD_MS = 10 * 60 * 1000; // remind 10 minutes before
 const MAX_INVITEES = 20;
 const LETTERS = "abcdefghijkmnopqrstuvwxyz"; // no "l": easy to misread
 
@@ -42,6 +48,8 @@ const serialize = (meeting, viewerId) => ({
   code: meeting.code,
   title: meeting.title,
   status: meeting.status,
+  recurrence: meeting.recurrence || "none",
+  isHuddle: Boolean(meeting.isHuddle),
   scheduledFor: meeting.scheduledFor,
   startedAt: meeting.startedAt,
   endedAt: meeting.endedAt,
@@ -50,37 +58,6 @@ const serialize = (meeting, viewerId) => ({
   isHost: idOf(meeting.host) === idOf(viewerId),
   participantCount: rooms.roomSize(meeting.code),
 });
-
-const reminderJobId = (meetingId, userId) => `meeting-reminder-${meetingId}-${userId}`;
-
-const scheduleReminders = async (meeting, hostUsername) => {
-  if (!meeting.scheduledFor) return;
-  const delay = meeting.scheduledFor.getTime() - REMINDER_LEAD_MS - Date.now();
-  if (delay <= 0) return;
-
-  const recipients = [meeting.host, ...meeting.invitees].map(idOf);
-  await Promise.all(
-    recipients.map((recipient) =>
-      notify(
-        {
-          recipient,
-          type: "meetingReminder",
-          content: `"${meeting.title}" starts in 10 minutes${
-            recipient === idOf(meeting.host) ? "" : ` (hosted by ${hostUsername})`
-          }.`,
-          relatedEntity: meeting._id,
-          relatedUser: meeting.host,
-        },
-        { delay, jobId: reminderJobId(meeting._id, recipient) },
-      ),
-    ),
-  );
-};
-
-const cancelReminders = (meeting) =>
-  cancelScheduledNotifications(
-    [meeting.host, ...meeting.invitees].map((u) => reminderJobId(meeting._id, idOf(u))),
-  );
 
 // POST /api/meetings  { title?, scheduledFor?, inviteeIds? }
 exports.createMeeting = async (req, res) => {
@@ -113,7 +90,16 @@ exports.createMeeting = async (req, res) => {
     return res.status(400).json({ message: "One or more invitees do not exist" });
   }
 
+  const recurrence = req.body?.recurrence || "none";
+  if (!["none", "daily", "weekly"].includes(recurrence)) {
+    return res.status(400).json({ message: "Repeat must be none, daily or weekly" });
+  }
+  if (recurrence !== "none" && !when) {
+    return res.status(400).json({ message: "Pick a start time for a repeating meeting" });
+  }
+
   const meeting = await Meeting.create({
+    recurrence,
     code: await generateCode(),
     title: cleanTitle,
     host: req.user._id,
@@ -202,6 +188,7 @@ exports.cancelMeeting = async (req, res) => {
   getIo().to(rooms.roomName(code)).emit("meeting:ended", { code, reason: "cancelled" });
   getIo().in(rooms.roomName(code)).socketsLeave(rooms.roomName(code));
   rooms.closeRoom(code);
+  await closeAttendance(code);
 
   res.json({ message: "Meeting cancelled", code });
 };
@@ -220,15 +207,21 @@ exports.endMeeting = async (req, res) => {
     return res.status(400).json({ message: "This meeting is already over" });
   }
 
-  meeting.status = "ended";
-  meeting.endedAt = new Date();
-  await meeting.save();
+  await closeAttendance(code);
+  // A repeating meeting ends only this session and moves to its next date.
+  const repeats = await rollRecurringMeeting(meeting);
+  if (!repeats) {
+    meeting.status = "ended";
+    meeting.endedAt = new Date();
+    await meeting.save();
+  }
 
   getIo().to(rooms.roomName(code)).emit("meeting:ended", { code, reason: "ended-by-host" });
   getIo().in(rooms.roomName(code)).socketsLeave(rooms.roomName(code));
   rooms.closeRoom(code);
+  await announceHuddle(meeting);
 
-  res.json({ message: "Meeting ended", code });
+  res.json({ message: "Meeting ended", code, nextAt: repeats ? meeting.scheduledFor : null });
 };
 
 // POST /api/meetings/group/:conversationId  { callType?: "audio" | "video" }
@@ -246,7 +239,13 @@ exports.startOrJoinGroupCall = async (req, res) => {
     return res.status(403).json({ message: "You are not a member of this group" });
   }
 
-  const callType = req.body?.callType === "audio" ? "audio" : "video";
+  if (conversation.archivedAt) {
+    return res.status(403).json({ message: "This channel is archived" });
+  }
+
+  // In channels this is a "huddle": voice first, and nobody gets rung.
+  const isHuddle = Boolean(conversation.isChannel);
+  const callType = isHuddle || req.body?.callType === "audio" ? "audio" : "video";
   let meeting = await Meeting.findOne({
     conversation: conversation._id,
     status: { $in: ["scheduled", "live"] },
@@ -256,9 +255,10 @@ exports.startOrJoinGroupCall = async (req, res) => {
   if (!meeting) {
     meeting = await Meeting.create({
       code: await generateCode(),
-      title: `${conversation.name || "Group"} call`,
+      title: isHuddle ? `Huddle in #${conversation.name}` : `${conversation.name || "Group"} call`,
       host: req.user._id,
-      invitees: conversation.members.filter((m) => idOf(m) !== idOf(req.user._id)),
+      invitees: isHuddle ? [] : conversation.members.filter((m) => idOf(m) !== idOf(req.user._id)),
+      isHuddle,
       conversation: conversation._id,
       callType,
       status: "live",
@@ -282,7 +282,9 @@ exports.startOrJoinGroupCall = async (req, res) => {
     },
   };
 
-  if (created) {
+  if (created && isHuddle) {
+    await announceHuddle(full);
+  } else if (created) {
     const others = conversation.members.filter((m) => idOf(m) !== idOf(req.user._id));
     emitToUsers(others, "groupCallStarted", payload);
     await notifyMany(
@@ -398,3 +400,44 @@ exports.escalateCallToMeeting = async (req, res) => {
   res.status(201).json(payload);
 };
 
+
+// GET /api/meetings/:code/attendance
+exports.getAttendance = async (req, res) => {
+  const code = normalizeCode(req.params.code);
+  if (!code) return res.status(400).json({ message: "Invalid meeting code" });
+
+  const meeting = await Meeting.findOne({ code }).lean();
+  if (!meeting) return res.status(404).json({ message: "Meeting not found" });
+  const myId = idOf(req.user._id);
+  const allowed =
+    idOf(meeting.host) === myId ||
+    (meeting.invitees || []).some((u) => idOf(u) === myId) ||
+    (meeting.attendance || []).some((a) => idOf(a.user) === myId);
+  if (!allowed) return res.status(403).json({ message: "You were not part of this meeting" });
+
+  const people = new Map();
+  for (const entry of meeting.attendance || []) {
+    const key = idOf(entry.user);
+    if (!people.has(key)) {
+      people.set(key, {
+        user: key,
+        username: entry.username,
+        firstName: entry.firstName,
+        lastName: entry.lastName,
+        totalSeconds: 0,
+        inMeeting: false,
+        sessions: [],
+      });
+    }
+    const person = people.get(key);
+    const open = !entry.leftAt && Boolean(rooms.getRoom(code)?.has(key));
+    const seconds = open
+      ? Math.round((Date.now() - new Date(entry.joinedAt)) / 1000)
+      : entry.durationSeconds || 0;
+    person.totalSeconds += seconds;
+    person.inMeeting = person.inMeeting || open;
+    person.sessions.push({ joinedAt: entry.joinedAt, leftAt: entry.leftAt || null, durationSeconds: seconds });
+  }
+
+  res.json({ code, title: meeting.title, people: [...people.values()] });
+};

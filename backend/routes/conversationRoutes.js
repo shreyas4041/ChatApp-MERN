@@ -23,6 +23,11 @@ const {
   clearConversationMessages,
   deleteConversation,
   updateConversationCategory,
+  updateConversationWallpaper,
+  updateGroupDetails,
+  exportConversation,
+  setNotifyLevel,
+  markUnread,
   archiveConversation,
   pinConversation,
   muteConversation,
@@ -82,6 +87,7 @@ router.get("/:conversationId/messages/search", protect, searchConversationMessag
 router.route("/:conversationId/messages").get(protect, getConversationMessages); // Fetch messages for a conversation
 router.put("/:conversationId/messages/:messageId/pin", protect, messageMutationLimiter, togglePinMessage);
 router.get("/:conversationId/media", protect, getSharedMedia); // Shared photos, files, links
+router.get("/:conversationId/export", protect, exportConversation);
 router
   .route("/:conversationId/mark-all-as-read")
   .put(protect, messageMutationLimiter, markAllAsRead); // Mark all messages as read in a conversation
@@ -99,6 +105,7 @@ router
   .route("/group/:conversationId/name")
   .get(protect, getGroupName) // Get group name
   .put(protect, profileUpdateLimiter, updateGroupName); // Update group name
+router.put("/group/:conversationId/details", protect, profileUpdateLimiter, updateGroupDetails);
 router.route("/group/:conversationId/admin").get(protect, getGroupAdmin); // Get group admin
 
 // Clear conversation messages
@@ -114,8 +121,11 @@ router.delete(
   deleteConversation,
 );
 
-// Category routes
+// Category & wallpaper routes
 router.put("/:conversationId/category", protect, updateConversationCategory);
+router.put("/:conversationId/wallpaper", protect, updateConversationWallpaper);
+router.put("/:conversationId/notify-level", protect, setNotifyLevel);
+router.put("/:conversationId/mark-unread", protect, messageMutationLimiter, markUnread);
 
 // Archive routes
 router.put("/:conversationId/archive", protect, archiveConversation);

@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { isValidReaction } = require("../utils/emoji");
 
 const messageSchema = new mongoose.Schema(
   {
@@ -43,6 +44,17 @@ const messageSchema = new mongoose.Schema(
       ref: "Message",
       default: null,
     },
+    // Set on thread replies only. Replies stay out of the main message list.
+    threadRoot: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Message",
+      default: null,
+    },
+    replyCount: { type: Number, default: 0 },
+    lastReplyAt: Date,
+    threadParticipants: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
+    // Set when the message was posted by an incoming webhook.
+    botName: { type: String, maxlength: 50 },
     mentions: [
       {
         type: mongoose.Schema.Types.ObjectId,
@@ -121,7 +133,7 @@ const messageSchema = new mongoose.Schema(
         },
         emoji: {
           type: String,
-          enum: ["❤️", "😂", "😮", "😢", "👍", "👎"],
+          validate: [isValidReaction, "Invalid reaction"],
         },
         createdAt: {
           type: Date,
@@ -156,6 +168,8 @@ const messageSchema = new mongoose.Schema(
 );
 
 messageSchema.index({ conversation: 1, timestamp: -1 });
+messageSchema.index({ threadRoot: 1, timestamp: 1 });
+messageSchema.index({ mentions: 1, timestamp: -1 });
 messageSchema.index({ content: "text", fileName: "text" });
 
 module.exports = mongoose.model("Message", messageSchema);

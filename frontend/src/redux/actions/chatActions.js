@@ -33,8 +33,13 @@ import {
   REMOVE_REACTION_SUCCESS,
   UPDATE_CONVERSATION_SUCCESS,
   FETCH_SHARED_MEDIA_SUCCESS,
+  OUTBOX_ADD,
+  OUTBOX_UPDATE,
+  OUTBOX_REMOVE,
 } from "../types";
 import { toast } from "react-toastify";
+import { attempt } from "./request";
+import { saveBlob } from "../../utils/chat";
 
 // Called by socket listener when a new message arrives
 export const receiveMessage = (message) => (dispatch, getState) => {
@@ -205,46 +210,96 @@ export const getOlderConversationMessages =
     }
   };
 
-// Action to send a message (this primarily calls the socket emitter)
-// The actual message saving and Redux state update (RECEIVE_MESSAGE) happens via socket echo from server.
-export const sendMessageAction = (messageData) => (dispatch, getState) => {
-  // messageData: { conversationId, content, type, fileUrl, fileName, fileSize, mimeType }
-  const { auth } = getState();
+let outboxSequence = 0;
+const nextClientId = () => `local-${Date.now()}-${(outboxSequence += 1)}`;
 
+const transmit = (clientId, data) => (dispatch) =>
+  sendMessageSocket(data, (result) => {
+    if (result?.ok) dispatch({ type: OUTBOX_REMOVE, payload: clientId });
+    else {
+      dispatch({
+        type: OUTBOX_UPDATE,
+        payload: { clientId, status: "failed", error: result?.error || "Not sent" },
+      });
+    }
+  });
+
+// Sends a message. It stays in the outbox until the server confirms it, so a
+// failure can be retried. The message itself arrives back over the socket.
+export const sendMessageAction = (messageData) => (dispatch, getState) => {
+  const { auth } = getState();
   if (!auth?.user?._id) {
-    console.error("User not authenticated");
     toast.error("Please log in again");
     return false;
   }
-
-  const fullMessageData = {
-    ...messageData,
-    senderId: auth.user._id,
-  };
-
-  return sendMessageSocket(fullMessageData);
+  const clientId = nextClientId();
+  const data = { ...messageData, senderId: auth.user._id };
+  dispatch({
+    type: OUTBOX_ADD,
+    payload: { clientId, data, status: "sending", createdAt: Date.now() },
+  });
+  dispatch(transmit(clientId, data));
+  return true;
 };
-// Action to forward a message
-export const forwardMessageAction = (forwardData) => (dispatch, getState) => {
-  // forwardData: { originalMessageContent, originalSenderId, newConversationId, type, fileUrl, fileName, mimeType }
-  const { auth } = getState();
-  const fullForwardData = {
-    ...forwardData,
-    forwarderId: auth.user._id,
-  };
-  const sent = forwardMessageSocket(fullForwardData);
-  if (sent) {
-    toast.success("Message forwarded successfully!", {
-      position: "top-right",
-    });
+
+export const retryOutgoing = (item) => (dispatch) => {
+  dispatch({ type: OUTBOX_REMOVE, payload: item.clientId });
+  if (item.file) {
+    dispatch(uploadFileAction(item.file, item.data.conversationId, item.data));
   } else {
-    toast.error("Could not forward the message: you are offline.");
+    dispatch(sendMessageAction(item.data));
   }
+};
+
+export const discardOutgoing = (clientId) => ({ type: OUTBOX_REMOVE, payload: clientId });
+
+// Forward one or more messages to one or more chats.
+export const forwardMessagesAction = (messages, conversations) => (dispatch, getState) => {
+  const forwarderId = getState().auth.user._id;
+  let sent = 0;
+  for (const conversation of conversations) {
+    for (const message of messages) {
+      const delivered = forwardMessageSocket({
+        forwarderId,
+        originalMessageContent: message.content,
+        originalSenderId: message.originalSender?._id || message.sender?._id,
+        newConversationId: conversation._id,
+        type: message.type,
+        fileUrl: message.fileUrl,
+        fileName: message.fileName,
+        fileSize: message.fileSize,
+        mimeType: message.mimeType,
+        location: message.location,
+        sharedContact: message.sharedContact,
+      });
+      if (delivered) sent += 1;
+    }
+  }
+  if (sent) toast.success(`Forwarded to ${conversations.length === 1 ? "1 chat" : `${conversations.length} chats`}.`);
+  else toast.error("Could not forward: you are offline.");
   return sent;
 };
 
-// Upload a file and then send it as a message
-export const uploadFileAction = (file, conversationId) => async (dispatch) => {
+// Delete several messages at once. `scope` is "me" or "everyone".
+export const deleteMessages = (messages, scope) => async (dispatch) => {
+  let failed = 0;
+  for (const message of messages) {
+    try {
+      const { data } = await api.delete(`/messages/${message._id}`, { params: { scope } });
+      dispatch({
+        type: DELETE_MESSAGE_SUCCESS,
+        payload: { messageId: message._id, nextLastMessage: data?.nextLastMessage },
+      });
+    } catch {
+      failed += 1;
+    }
+  }
+  if (failed) toast.error(`${failed} message(s) could not be deleted.`);
+  else toast.success(`${messages.length} message(s) deleted.`);
+};
+
+// Upload a file and then send it as a message. `extra` carries e.g. threadRoot.
+export const uploadFileAction = (file, conversationId, extra = {}) => async (dispatch) => {
   const formData = new FormData();
   formData.append("file", file);
 
@@ -276,30 +331,36 @@ export const uploadFileAction = (file, conversationId) => async (dispatch) => {
     else if (res.data.mimeType.startsWith("video/")) messageType = "video";
     else if (res.data.mimeType.startsWith("audio/")) messageType = "audio";
 
-    const messageData = {
-      conversationId,
-      content: res.data.fileName,
-      type: messageType,
-      fileUrl: res.data.fileUrl,
-      fileName: res.data.fileName,
-      fileSize: res.data.fileSize,
-      mimeType: res.data.mimeType,
-    };
-    const sent = dispatch(sendMessageAction(messageData));
-    if (sent) {
-      toast.success(`File "${file.name}" uploaded and sent!`, {
-        position: "top-right",
-      });
-    } else {
-      toast.error("File uploaded but not sent: you are offline.");
-    }
+    dispatch(
+      sendMessageAction({
+        ...(extra.threadRoot && { threadRoot: extra.threadRoot }),
+        conversationId,
+        content: res.data.fileName,
+        type: messageType,
+        fileUrl: res.data.fileUrl,
+        fileName: res.data.fileName,
+        fileSize: res.data.fileSize,
+        mimeType: res.data.mimeType,
+      }),
+    );
   } catch (err) {
     const errorMessage = err.response?.data?.message || err.message;
     dispatch({
       type: UPLOAD_FILE_FAIL,
       payload: errorMessage,
     });
-    // Removed error toast
+    // Keep the file so the person can retry.
+    dispatch({
+      type: OUTBOX_ADD,
+      payload: {
+        clientId: nextClientId(),
+        file,
+        data: { ...extra, conversationId, type: "file", content: file.name },
+        status: "failed",
+        error: errorMessage,
+        createdAt: Date.now(),
+      },
+    });
   }
 };
 
@@ -325,9 +386,6 @@ export const addUserToGroup = (conversationId, userId) => async (dispatch) => {
     const res = await api.put(`/conversations/group/${conversationId}/add`, {
       userId,
     });
-    toast.success("User added to group successfully!", {
-      position: "top-right",
-    });
     return res.data;
   } catch (err) {
     const errorMessage = err.response?.data?.message || err.message;
@@ -348,7 +406,7 @@ export const removeUserFromGroup =
         `/conversations/group/${conversationId}/remove`,
         { userId: userIdToRemove },
       );
-      toast.success("User removed from group successfully!", {
+      toast.success("Removed from the conversation.", {
         position: "top-right",
       });
       // Backend emits socket event.
@@ -735,4 +793,41 @@ export const revokeGroupInviteLink = (conversationId) => async (dispatch) => {
   const res = await api.delete(`/conversations/group/${conversationId}/invite-link`);
   dispatch({ type: UPDATE_CONVERSATION_SUCCESS, payload: res.data });
   return res.data;
+};
+
+const applyConversation = (call, fallback) => async (dispatch) => {
+  const data = await attempt(async () => (await call()).data, fallback);
+  if (data) dispatch({ type: UPDATE_CONVERSATION_SUCCESS, payload: data });
+  return data;
+};
+
+export const markUnreadFrom = (conversationId, messageId) =>
+  applyConversation(() => api.put(`/conversations/${conversationId}/mark-unread`, { messageId }));
+
+export const setNotifyLevel = (conversationId, level) =>
+  applyConversation(() => api.put(`/conversations/${conversationId}/notify-level`, { level }));
+
+export const setConversationWallpaper = (conversationId, wallpaper) =>
+  applyConversation(() => api.put(`/conversations/${conversationId}/wallpaper`, { wallpaper }));
+
+export const updateGroupDetails = (conversationId, details) =>
+  applyConversation(() => api.put(`/conversations/group/${conversationId}/details`, details));
+
+export const updateGroupPhoto = (conversationId, file) => {
+  const form = new FormData();
+  form.append("avatar", file);
+  return applyConversation(
+    () => api.put(`/conversations/group/${conversationId}/avatar`, form),
+    "Could not change the photo.",
+  );
+};
+
+export const exportChat = (conversationId, format, name) => async () => {
+  const blob = await attempt(
+    async () =>
+      (await api.get(`/conversations/${conversationId}/export`, { params: { format }, responseType: "blob" }))
+        .data,
+    "Could not export this chat.",
+  );
+  if (blob) saveBlob(blob, `${name.replace(/[^\p{L}\p{N}_-]+/gu, "_") || "chat"}.${format}`);
 };

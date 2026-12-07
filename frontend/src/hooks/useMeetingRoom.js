@@ -39,6 +39,7 @@ export default function useMeetingRoom(code) {
   const [waitingList, setWaitingList] = useState([]);
   const [waitingRoomEnabled, setWaitingRoomEnabled] = useState(false);
   const [chatMessages, setChatMessages] = useState([]);
+  const [strokes, setStrokes] = useState([]);
   const [reactions, setReactions] = useState([]);
   const [self, setSelf] = useState(null);
   const [isHost, setIsHost] = useState(false);
@@ -98,17 +99,20 @@ export default function useMeetingRoom(code) {
     });
   }, []);
 
-  const startLocalMedia = useCallback(async () => {
+  // `video: false` joins with the microphone only (channel huddles).
+  const startLocalMedia = useCallback(async ({ video = true } = {}) => {
     if (!navigator.mediaDevices?.getUserMedia) {
       setError("Your browser can't access a camera or microphone here (HTTPS is required).");
       return;
     }
     let stream = null;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true, video });
     } catch {
       const audioOnly = await navigator.mediaDevices.getUserMedia({ audio: true }).catch(() => null);
-      const videoOnly = await navigator.mediaDevices.getUserMedia({ video: true }).catch(() => null);
+      const videoOnly = video
+        ? await navigator.mediaDevices.getUserMedia({ video: true }).catch(() => null)
+        : null;
       stream = new MediaStream([
         ...(audioOnly?.getAudioTracks() || []),
         ...(videoOnly?.getVideoTracks() || []),
@@ -397,6 +401,14 @@ export default function useMeetingRoom(code) {
     }
   }, [code, recording, participants, previewStream]);
 
+  // ---------- whiteboard ----------
+  const addStroke = useCallback((stroke) => {
+    setStrokes((prev) => [...prev.slice(-499), stroke]);
+    socketRef.current?.emit("meeting:board-stroke", stroke);
+  }, []);
+  const clearBoard = useCallback(() => socketRef.current?.emit("meeting:board-clear"), []);
+  const getPeerConnections = useCallback(() => [...peersRef.current.values()].map((p) => p.pc), []);
+
   // ---------- peer connections ----------
   const createPeer = useCallback(
     (userId, user, media, initiator = false) => {
@@ -525,6 +537,7 @@ export default function useMeetingRoom(code) {
         setWaitingList(reply.waitingList || []);
         setWaitingRoomEnabled(Boolean(reply.meeting?.waitingRoomEnabled));
         setChatMessages(reply.chatLog || []);
+        setStrokes(reply.whiteboard || []);
         setPhase("joined");
 
         reply.participants.forEach(async ({ userId, user, media }) => {
@@ -620,6 +633,10 @@ export default function useMeetingRoom(code) {
     socket.on("meeting:force-mute", onForceMute);
     socket.on("meeting:chat", onChat);
     socket.on("meeting:reaction", onReaction);
+    const onStroke = (stroke) => setStrokes((prev) => [...prev.slice(-499), stroke]);
+    const onBoardClear = () => setStrokes([]);
+    socket.on("meeting:board-stroke", onStroke);
+    socket.on("meeting:board-clear", onBoardClear);
 
     return () => {
       socket.off("disconnect", onDisconnect);
@@ -637,6 +654,8 @@ export default function useMeetingRoom(code) {
       socket.off("meeting:force-mute", onForceMute);
       socket.off("meeting:chat", onChat);
       socket.off("meeting:reaction", onReaction);
+      socket.off("meeting:board-stroke", onStroke);
+      socket.off("meeting:board-clear", onBoardClear);
     };
   }, [socket, createPeer, handleSignal, join, publishMedia, removeParticipant, teardown, updateParticipant]);
 
@@ -696,5 +715,9 @@ export default function useMeetingRoom(code) {
     selectedDevices,
     switchMic,
     switchCamera,
+    strokes,
+    addStroke,
+    clearBoard,
+    getPeerConnections,
   };
 }

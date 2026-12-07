@@ -926,7 +926,10 @@ export default function useCallEngine() {
     }
   }, [refreshPreview, stopScreenShare, updateMedia]);
 
+  const getPeerConnections = useCallback(() => [pcRef.current].filter(Boolean), []);
+
   return {
+    getPeerConnections,
     call,
     active,
     peer,

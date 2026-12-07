@@ -53,7 +53,9 @@ export const Popover = ({
   useLayoutEffect(() => {
     if (!open || asSheet || !anchorEl || !panelRef.current) return;
     const compute = () => {
-      const panel = panelRef.current.getBoundingClientRect();
+      // Layout size: the opening animation scales the panel and would skew a rect.
+      const { offsetWidth: width, offsetHeight: height } = panelRef.current;
+      const panel = { width, height };
       setPos(place(anchorEl.getBoundingClientRect(), panel, placement));
     };
     compute();

@@ -28,12 +28,14 @@ import {
   SEARCH_PEOPLE_SUCCESS,
   SEARCH_PEOPLE_FAIL,
   CLEAR_PEOPLE_SEARCH,
+  SUGGESTIONS_SUCCESS,
 } from "../types";
 
 const initialState = {
   users: [], // All users for search/discovery
   friends: [], // Logged-in user's friends
   pendingRequests: [], // requests I received
+  suggestions: [], // people you may know
   sentRequests: [], // requests I sent, still waiting
   blockedProfiles: [],
   search: { keyword: "", results: [], loading: false },
@@ -217,6 +219,8 @@ export default function userReducer(state = initialState, action) {
         ...state,
         error: action.payload,
       };
+    case SUGGESTIONS_SUCCESS:
+      return { ...state, suggestions: payload };
     default:
       return state;
   }

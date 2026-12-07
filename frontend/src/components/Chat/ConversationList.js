@@ -3,16 +3,23 @@ import { useDispatch, useSelector } from "react-redux";
 import {
   Archive,
   ArchiveRestore,
+  AtSign,
   Bell,
   BellOff,
+  ChevronDown,
+  ChevronRight,
+  Compass,
   Folder,
+  FolderPlus,
+  Hash,
+  Lock,
   MessageSquare,
   MoreVertical,
   Pin,
   PinOff,
+  Plus,
   Search,
   Trash2,
-  UserPlus,
   Users,
 } from "lucide-react";
 import api from "../../api";
@@ -21,26 +28,50 @@ import {
   archiveConversation,
   deleteConversation,
   fetchConversations,
-  getMessagesAround,
   markConversationAsRead,
   muteConversation,
   pinConversation,
-  setActiveConversation,
   updateConversationCategory,
 } from "../../redux/actions/chatActions";
 import { loadLocalDraft } from "../../utils/drafts";
 import { useTranslation } from "../../i18n";
+import { goToMessage } from "../../redux/actions/threadActions";
+import { useNavigate } from "react-router-dom";
+import StoriesStrip from "../Stories/StoriesStrip";
+import WorkspaceSwitcher from "../Workspace/WorkspaceSwitcher";
+import CreateChannelModal from "../Workspace/CreateChannelModal";
+import BrowseChannelsModal from "../Workspace/BrowseChannelsModal";
+import FoldersModal from "./FoldersModal";
 import { APP_NAME } from "../../config/appConfig";
 
-const FILTERS = [
-  { key: "all", labelKey: "chat.all", category: null, archived: false },
-  { key: "work", labelKey: "chat.work", category: "work", archived: false },
-  { key: "news", labelKey: "chat.news", category: "news", archived: false },
-  { key: "friends", labelKey: "chat.friends", category: "friends", archived: false },
-  { key: "archived", labelKey: "chat.archived", category: null, archived: true },
+// Used until the user saves folders of their own.
+const DEFAULT_FOLDERS = [
+  { id: "work", name: "Work", labelKey: "chat.work" },
+  { id: "news", name: "News", labelKey: "chat.news" },
+  { id: "friends", name: "Friends", labelKey: "chat.friends" },
 ];
 
-const CATEGORY_LABELS = { personal: "Personal", work: "Work", news: "News", friends: "Friends" };
+const SECTIONS = [
+  { key: "starred", label: "Starred", match: (c) => c.isPinned },
+  { key: "channels", label: "Channels", match: (c) => !c.isPinned && c.isChannel },
+  { key: "direct", label: "Direct messages", match: (c) => !c.isPinned && !c.isChannel },
+];
+
+const SectionHeader = ({ label, collapsed, unread, onToggle, actions }) => (
+  <div className="flex items-center gap-1 px-1.5 pb-1 pt-2">
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-expanded={!collapsed}
+      className="flex flex-1 items-center gap-1 text-left text-[11px] font-semibold uppercase tracking-wider text-muted hover:text-ink"
+    >
+      {collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+      {label}
+      {collapsed && unread > 0 && <CountBadge count={unread} tone="orange" />}
+    </button>
+    {actions}
+  </div>
+);
 
 const getOtherMember = (conversation, currentUser) =>
   conversation?.members?.find((m) => m._id !== currentUser?._id) || null;
@@ -78,13 +109,31 @@ const ConversationList = ({
   const { loadingConversations, unreadCounts, listFilter } = useSelector((state) => state.chat);
   const liveUsers = useSelector((state) => state.users.users);
   const call = useSelector((state) => state.call);
+  const navigate = useNavigate();
+  const savedFolders = useSelector((state) => state.auth.user?.chatFolders);
+  const { activeId: workspaceId, huddles } = useSelector((state) => state.workspaces);
+  const myRole = useSelector((state) => state.workspaces.list.find((w) => w._id === state.workspaces.activeId)?.myRole);
 
   const [searchTerm, setSearchTerm] = useState("");
   const [globalResults, setGlobalResults] = useState([]);
   const [searchingMessages, setSearchingMessages] = useState(false);
   const [menu, setMenu] = useState({ anchor: null, id: null });
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [newAnchor, setNewAnchor] = useState(null);
+  const [dialog, setDialog] = useState(null); // "channel" | "browse" | "folders"
+  const [collapsed, setCollapsed] = useState({});
 
+  const folders = savedFolders?.length ? savedFolders : DEFAULT_FOLDERS;
+  const filters = [
+    { key: "all", label: t("chat.all"), category: null, archived: false },
+    ...folders.map((f) => ({
+      key: f.id,
+      label: f.labelKey ? t(f.labelKey) : f.name,
+      category: f.id,
+      archived: false,
+    })),
+    { key: "archived", label: t("chat.archived"), category: null, archived: true },
+  ];
   const activeFilter = listFilter.archived ? "archived" : listFilter.category || "all";
   const menuConversation = conversations.find((c) => c._id === menu.id);
   const closeMenu = () => setMenu({ anchor: null, id: null });
@@ -119,14 +168,7 @@ const ConversationList = ({
     }
   };
 
-  const openMessageMatch = (msg) => {
-    const conv = conversations.find((c) => c._id === (msg.conversation?._id || msg.conversation));
-    if (!conv) return;
-    dispatch(setActiveConversation(conv));
-    setTimeout(() => {
-      dispatch(getMessagesAround(conv._id, msg._id));
-    }, 30);
-  };
+  const openMessageMatch = (msg) => dispatch(goToMessage(msg, navigate));
 
   const display = (conversation) => {
     if (conversation.isGroupChat) {
@@ -146,15 +188,19 @@ const ConversationList = ({
   };
 
   const filtered = useMemo(() => {
+    // Channels belong to one workspace (or to Home); other chats show everywhere.
+    const here = conversations.filter(
+      (c) => !c.isChannel || (c.workspace || null) === (workspaceId || null),
+    );
     const term = searchTerm.trim().toLowerCase();
-    if (!term) return conversations;
-    return conversations.filter((conversation) => {
+    if (!term) return here;
+    return here.filter((conversation) => {
       const name = conversation.isGroupChat
         ? conversation.name
         : getOtherMember(conversation, currentUser)?.username;
       return name?.toLowerCase().includes(term);
     });
-  }, [conversations, searchTerm, currentUser]);
+  }, [conversations, searchTerm, currentUser, workspaceId]);
 
   const previewText = (conversation) => {
     const localDraft = loadLocalDraft(currentUser?._id, conversation._id).text;
@@ -164,10 +210,12 @@ const ConversationList = ({
     }
 
     const last = conversation.lastMessage;
-    if (!last) return { isDraft: false, text: conversation.isGroupChat ? "Group created" : "Say hello 👋" };
+    if (!last) return { isDraft: false, text: conversation.isChannel ? "No messages yet" : conversation.isGroupChat ? "Group created" : "Say hello 👋" };
     const senderId = last.sender?._id || last.sender;
     const mine = senderId === currentUser?._id;
-    const who = mine
+    const who = last.botName
+      ? `${last.botName}: `
+      : mine
       ? "You: "
       : conversation.isGroupChat && last.sender?.username
         ? `${last.sender.username}: `
@@ -191,8 +239,9 @@ const ConversationList = ({
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="safe-top px-3 pb-2 pt-3">
-        <div className="mb-2 flex items-center justify-between gap-2 md:hidden">
-          <h1 className="text-xl font-semibold tracking-tight text-ink">{APP_NAME}</h1>
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <WorkspaceSwitcher />
+          <span className="text-sm font-semibold text-muted md:hidden">{APP_NAME}</span>
         </div>
         <div className="flex items-center gap-2">
           <Input
@@ -204,34 +253,79 @@ const ConversationList = ({
             wrapperClassName="flex-1"
             className="!h-10 !border-transparent !bg-elevated text-sm"
           />
-          <IconButton label="New group" tone="accent" onClick={onOpenCreateGroupModal}>
-            <UserPlus size={19} />
+          <IconButton label="New group or channel" tone="accent" onClick={(e) => setNewAnchor(e.currentTarget)}>
+            <Plus size={20} />
           </IconButton>
         </div>
 
         <div className="no-scrollbar -mx-4 mt-3 flex gap-2 overflow-x-auto px-4">
-          {FILTERS.map((filter) => (
+          {filters.map((filter) => (
             <Chip key={filter.key} active={activeFilter === filter.key} onClick={() => changeFilter(filter)}>
-              {t(filter.labelKey)}
+              {filter.label}
             </Chip>
           ))}
+          <IconButton size="sm" label="Edit folders" onClick={() => setDialog("folders")}>
+            <FolderPlus size={16} />
+          </IconButton>
         </div>
       </div>
+
+      <StoriesStrip />
+      <button
+        type="button"
+        onClick={() => navigate("/activity")}
+        className="mx-2 mb-1 flex items-center gap-2.5 rounded-2xl px-2.5 py-2 text-left text-sm font-semibold text-ink hover:bg-elevated/60"
+      >
+        <AtSign size={17} className="text-accent" /> Mentions & threads
+      </button>
 
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         {loadingConversations && conversations.length === 0 ? (
           [...Array(6)].map((_, i) => <RowSkeleton key={i} />)
-        ) : filtered.length === 0 && globalResults.length === 0 && !searchingMessages ? (
+        ) : filtered.length === 0 && globalResults.length === 0 && !searchingMessages && (searchTerm.trim() || activeFilter !== "all") ? (
           <p className="px-6 py-14 text-center text-sm text-muted">
             {searchTerm.trim()
               ? "No chats or messages match your search."
               : activeFilter === "archived"
                 ? "No archived chats."
-                : "No conversations yet. Add a friend from People to start chatting."}
+                : "No chats in this folder yet."}
           </p>
         ) : (
           <>
-            {filtered.map((conversation) => {
+            {!searchTerm.trim() && activeFilter === "all" && conversations.length === 0 && (
+              <p className="px-6 py-6 text-center text-sm text-muted">
+                No conversations yet. Add a friend from People to start chatting.
+              </p>
+            )}
+            {SECTIONS.map((section) => {
+              const rows = filtered.filter(section.match);
+              const isChannels = section.key === "channels";
+              // Channels keeps its header even when empty, for the add buttons.
+              if (!rows.length && !(isChannels && !searchTerm.trim() && activeFilter === "all")) return null;
+              const hidden = collapsed[section.key] && !searchTerm.trim();
+              return (
+                <div key={section.key}>
+                  <SectionHeader
+                    label={section.label}
+                    collapsed={hidden}
+                    unread={rows.reduce((sum, c) => sum + (unreadCounts[c._id] || 0), 0)}
+                    onToggle={() => setCollapsed((v) => ({ ...v, [section.key]: !v[section.key] }))}
+                    actions={
+                      isChannels && (
+                        <>
+                          <IconButton size="sm" label="Browse channels" onClick={() => setDialog("browse")}>
+                            <Compass size={15} />
+                          </IconButton>
+                          {myRole !== "guest" && (
+                            <IconButton size="sm" label="Create channel" onClick={() => setDialog("channel")}>
+                              <Plus size={16} />
+                            </IconButton>
+                          )}
+                        </>
+                      )
+                    }
+                  />
+                  {!hidden && rows.map((conversation) => {
               const { name, avatar, presence } = display(conversation);
               const unread = unreadCounts[conversation._id] || 0;
               const isActive = conversation._id === activeConversationId;
@@ -250,7 +344,11 @@ const ConversationList = ({
                     isActive ? "bg-elevated" : "hover:bg-elevated/60",
                   )}
                 >
-                  {conversation.isGroupChat ? (
+                  {conversation.isChannel ? (
+                    <span className="grid h-[46px] w-[46px] shrink-0 place-items-center rounded-[28%] bg-elevated text-muted ring-1 ring-line">
+                      {conversation.visibility === "private" ? <Lock size={19} /> : <Hash size={21} />}
+                    </span>
+                  ) : conversation.isGroupChat ? (
                     <Avatar src={avatar} name={name} size={46} icon={<Users size={21} />} />
                   ) : (
                     <Avatar src={avatar} name={name} size={46} presence={presence} />
@@ -279,6 +377,12 @@ const ConversationList = ({
                           preview.text
                         )}
                       </p>
+                      {huddles[conversation._id]?.participantCount > 0 && (
+                        <span className="shrink-0 text-[11px] font-semibold text-success">🎧 {huddles[conversation._id].participantCount}</span>
+                      )}
+                      {unread === 0 && conversation.markedUnreadFrom && !isActive && (
+                        <span aria-label="Marked unread" className="h-2.5 w-2.5 shrink-0 rounded-full bg-orange" />
+                      )}
                       {unread > 0 && !isActive && (
                         <CountBadge count={unread} tone={conversation.isMuted ? "accent" : "orange"} />
                       )}
@@ -299,6 +403,9 @@ const ConversationList = ({
                   >
                     <MoreVertical size={16} />
                   </IconButton>
+                </div>
+              );
+                  })}
                 </div>
               );
             })}
@@ -340,7 +447,7 @@ const ConversationList = ({
           icon={menuConversation?.isPinned ? <PinOff size={17} /> : <Pin size={17} />}
           onClick={() => dispatch(pinConversation(menu.id))}
         >
-          {menuConversation?.isPinned ? "Unpin" : "Pin to top"}
+          {menuConversation?.isPinned ? "Remove from Starred" : "Add to Starred"}
         </MenuItem>
         {menuConversation?.isMuted ? (
           <MenuItem icon={<Bell size={17} />} onClick={() => dispatch(muteConversation(menu.id, false))}>
@@ -366,14 +473,14 @@ const ConversationList = ({
           {menuConversation?.isArchived ? "Unarchive" : "Archive"}
         </MenuItem>
         <MenuDivider />
-        {Object.entries(CATEGORY_LABELS).map(([key, label]) => (
+        {[{ id: "personal", name: "Personal" }, ...folders].map((folder) => (
           <MenuItem
-            key={key}
+            key={folder.id}
             icon={<Folder size={17} />}
-            selected={(menuConversation?.category || "personal") === key}
-            onClick={() => dispatch(updateConversationCategory(menu.id, key))}
+            selected={(menuConversation?.category || "personal") === folder.id}
+            onClick={() => dispatch(updateConversationCategory(menu.id, folder.id))}
           >
-            Move to {label}
+            Move to {folder.name}
           </MenuItem>
         ))}
         <MenuDivider />
@@ -387,6 +494,23 @@ const ConversationList = ({
           Delete conversation
         </MenuItem>
       </Menu>
+
+      <Menu open={Boolean(newAnchor)} anchorEl={newAnchor} onClose={() => setNewAnchor(null)} placement="bottom-end">
+        <MenuItem icon={<Users size={17} />} onClick={onOpenCreateGroupModal}>
+          New group
+        </MenuItem>
+        {myRole !== "guest" && (
+          <MenuItem icon={<Hash size={17} />} onClick={() => setDialog("channel")}>
+            New channel
+          </MenuItem>
+        )}
+        <MenuItem icon={<Compass size={17} />} onClick={() => setDialog("browse")}>
+          Browse channels
+        </MenuItem>
+      </Menu>
+      <CreateChannelModal open={dialog === "channel"} onClose={() => setDialog(null)} />
+      <BrowseChannelsModal open={dialog === "browse"} onClose={() => setDialog(null)} onCreate={() => setDialog("channel")} />
+      <FoldersModal open={dialog === "folders"} onClose={() => setDialog(null)} folders={folders} />
 
       <Modal
         open={Boolean(deleteTarget)}

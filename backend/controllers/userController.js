@@ -1,5 +1,22 @@
 const validator = require("validator");
 const User = require("../models/User");
+const Conversation = require("../models/Conversation");
+const Message = require("../models/Message");
+const CallLog = require("../models/CallLog");
+const Recording = require("../models/Recording");
+const FriendRequest = require("../models/FriendRequest");
+const PushSubscription = require("../models/PushSubscription");
+const ScheduledMessage = require("../models/ScheduledMessage");
+const MessageReminder = require("../models/MessageReminder");
+const Story = require("../models/Story");
+const Workspace = require("../models/Workspace");
+const Webhook = require("../models/Webhook");
+const {
+  destroyWorkspace,
+  removeFromWorkspaceChannels,
+  announceWorkspace,
+} = require("../services/workspaceService");
+const { emitConversationToMembers } = require("../utils/conversationService");
 const { emitToUsers, getIo } = require("../socketSetup");
 const { scheduleFileCleanup } = require("../services/fileCleanupService");
 const Session = require("../models/Session");
@@ -17,7 +34,11 @@ const PRIVACY_QUERY_FIELDS = `${PUBLIC_USER_FIELDS} privacy friends`;
 exports.getAllUsers = async (req, res) => {
   const search = typeof req.query.search === "string" ? req.query.search.trim() : "";
   // People who blocked me don't show up in my search.
-  const filter = { _id: { $ne: req.user._id }, blockedUsers: { $ne: req.user._id } };
+  const filter = {
+    _id: { $ne: req.user._id },
+    blockedUsers: { $ne: req.user._id },
+    deletedAt: null,
+  };
 
   if (search) {
     const pattern = new RegExp(escapeRegex(search.slice(0, 50)), "i");
@@ -226,15 +247,20 @@ exports.updateStatus = async (req, res) => {
     { new: true, runValidators: true },
   ).select(PUBLIC_USER_FIELDS);
 
-  getIo().emit("userStatusUpdated", { userId, status: user.status });
+  try {
+    getIo().emit("userStatusUpdated", { userId, status: user.status });
+  } catch (_err) {
+    /* socket server optional in tests */
+  }
 
   res.json(user);
 };
 
-// PUT /api/users/privacy  { showOnlineStatus?, showLastSeen?, sendReadReceipts? }
+// PUT /api/users/privacy  { showOnlineStatus?, showLastSeen?, sendReadReceipts?, dnd? }
 exports.updatePrivacy = async (req, res) => {
   const LEVELS = ["everyone", "friends", "nobody"];
-  const { showOnlineStatus, showLastSeen, sendReadReceipts } = req.body || {};
+  const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+  const { showOnlineStatus, showLastSeen, sendReadReceipts, dnd } = req.body || {};
 
   const user = await User.findById(req.user._id);
   if (!user) return res.status(404).json({ message: "User not found" });
@@ -254,6 +280,16 @@ exports.updatePrivacy = async (req, res) => {
   }
   if (sendReadReceipts !== undefined) {
     user.privacy.sendReadReceipts = Boolean(sendReadReceipts);
+  }
+  if (dnd !== undefined && typeof dnd === "object" && dnd !== null) {
+    user.privacy.dnd = user.privacy.dnd || {};
+    if (dnd.enabled !== undefined) user.privacy.dnd.enabled = Boolean(dnd.enabled);
+    if (typeof dnd.start === "string" && HHMM.test(dnd.start)) user.privacy.dnd.start = dnd.start;
+    if (typeof dnd.end === "string" && HHMM.test(dnd.end)) user.privacy.dnd.end = dnd.end;
+    // Needed to read the hours in the person's own time zone.
+    if (Number.isInteger(dnd.tzOffset) && Math.abs(dnd.tzOffset) <= 14 * 60) {
+      user.privacy.dnd.tzOffset = dnd.tzOffset;
+    }
   }
 
   await user.save();
@@ -277,4 +313,240 @@ exports.updatePrivacy = async (req, res) => {
   }
 
   res.json({ privacy: user.privacy });
+};
+
+// PUT /api/users/preferences  { chatFolders?, chatWallpaper? }
+exports.updateChatPreferences = async (req, res) => {
+  const { chatFolders, chatWallpaper } = req.body || {};
+  const user = await User.findById(req.user._id);
+  if (!user) return res.status(404).json({ message: "User not found" });
+
+  if (chatFolders !== undefined) {
+    if (!Array.isArray(chatFolders) || chatFolders.length > 12) {
+      return res.status(400).json({ message: "Provide up to 12 custom folders." });
+    }
+    const clean = [];
+    const seen = new Set();
+    for (const folder of chatFolders) {
+      const name = typeof folder?.name === "string" ? folder.name.trim().slice(0, 30) : "";
+      if (!name) continue;
+      const id =
+        typeof folder?.id === "string" && folder.id.trim()
+          ? folder.id.trim().slice(0, 40)
+          : name.toLowerCase().replace(/[^a-z0-9-_]/g, "-").slice(0, 30) || `folder-${clean.length + 1}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      clean.push({ id, name });
+    }
+    user.chatFolders = clean;
+  }
+
+  if (chatWallpaper !== undefined) {
+    if (typeof chatWallpaper !== "string" || chatWallpaper.length > 40) {
+      return res.status(400).json({ message: "Invalid wallpaper value" });
+    }
+    user.chatWallpaper = chatWallpaper || "default";
+  }
+
+  await user.save();
+  res.json({ chatFolders: user.chatFolders, chatWallpaper: user.chatWallpaper });
+};
+
+// GET /api/users/suggestions  — Friends-of-friends ranked by mutual count ("People you may know")
+exports.getSuggestedUsers = async (req, res) => {
+  const me = await User.findById(req.user._id).select("friends blockedUsers");
+  if (!me) return res.json([]);
+
+  const myFriends = (me.friends || []).map(String);
+  const excludeSet = new Set([String(me._id), ...myFriends, ...(me.blockedUsers || []).map(String)]);
+
+  if (myFriends.length === 0) {
+    const recent = await User.find({
+      _id: { $nin: [...excludeSet] },
+      blockedUsers: { $ne: me._id },
+      accountStatus: "active",
+    })
+      .select(PRIVACY_QUERY_FIELDS)
+      .sort({ createdAt: -1 })
+      .limit(12);
+    return res.json(
+      recent.map((u) => ({ ...applyPrivacy(u, me._id), mutualCount: 0, mutualFriends: [] })),
+    );
+  }
+
+  const friendDocs = await User.find({ _id: { $in: myFriends } }).select(
+    "username avatar firstName lastName friends",
+  );
+  const mutualMap = new Map(); // candidateId -> [{ _id, username, avatar }]
+  for (const f of friendDocs) {
+    for (const fof of f.friends || []) {
+      const cid = String(fof);
+      if (excludeSet.has(cid)) continue;
+      if (!mutualMap.has(cid)) mutualMap.set(cid, []);
+      mutualMap.get(cid).push({ _id: f._id, username: f.username, avatar: f.avatar });
+    }
+  }
+
+  const candidateIds = [...mutualMap.keys()].slice(0, 40);
+  if (candidateIds.length === 0) return res.json([]);
+
+  const candidates = await User.find({
+    _id: { $in: candidateIds },
+    blockedUsers: { $ne: me._id },
+    accountStatus: "active",
+  }).select(PRIVACY_QUERY_FIELDS);
+
+  const ranked = candidates
+    .map((u) => {
+      const mutuals = mutualMap.get(String(u._id)) || [];
+      return {
+        ...applyPrivacy(u, me._id),
+        mutualCount: mutuals.length,
+        mutualFriends: mutuals.slice(0, 3),
+      };
+    })
+    .sort((a, b) => b.mutualCount - a.mutualCount)
+    .slice(0, 15);
+
+  res.json(ranked);
+};
+
+// GET /api/users/me/export  — Download JSON archive of my account data
+exports.exportMyData = async (req, res) => {
+  const userId = req.user._id;
+  const [user, conversations, messages, callLogs, recordings] = await Promise.all([
+    User.findById(userId)
+      .select("-password -resetPasswordTokenHash -resetPasswordExpires")
+      .populate("friends", "username email firstName lastName")
+      .lean(),
+    Conversation.find({ members: userId })
+      .select("name isGroupChat description rules createdAt updatedAt")
+      .lean(),
+    Message.find({ sender: userId, deletedFor: { $ne: userId } })
+      .select("conversation type content fileUrl fileName timestamp")
+      .sort({ timestamp: -1 })
+      .limit(5000)
+      .lean(),
+    CallLog.find({ $or: [{ caller: userId }, { callee: userId }], hiddenFor: { $ne: userId } })
+      .sort({ startedAt: -1 })
+      .limit(1000)
+      .lean(),
+    Recording.find({ owner: userId }).sort({ createdAt: -1 }).lean(),
+  ]);
+
+  const payload = {
+    exportedAt: new Date().toISOString(),
+    app: "Vynora",
+    profile: user,
+    conversations,
+    messages,
+    callLogs,
+    recordings,
+  };
+
+  res.setHeader("Content-Type", "application/json");
+  res.setHeader("Content-Disposition", 'attachment; filename="vynora-my-data.json"');
+  res.status(200).send(JSON.stringify(payload, null, 2));
+};
+
+// DELETE /api/users/me  { password }
+exports.deleteMyAccount = async (req, res) => {
+  const password = req.body?.password;
+  if (typeof password !== "string" || !password) {
+    return res.status(400).json({ message: "Password is required to delete your account." });
+  }
+
+  const user = await User.findById(req.user._id).select("+password");
+  if (!user) return res.status(404).json({ message: "User not found" });
+
+  // 403, not 401: a typo here must not sign the person out.
+  if (!(await user.comparePassword(password))) {
+    return res.status(403).json({ message: "Incorrect password." });
+  }
+
+  const userId = user._id;
+
+  // Hand over or remove the workspaces this person owns, then leave the rest.
+  const workspaces = await Workspace.find({ "members.user": userId });
+  for (const workspace of workspaces) {
+    const others = workspace.members.filter((m) => String(m.user) !== String(userId));
+    if (!others.length) {
+      await destroyWorkspace(workspace);
+      continue;
+    }
+    if (String(workspace.owner) === String(userId)) {
+      const heir = others.find((m) => m.role === "admin") || others.find((m) => m.role === "member") || others[0];
+      heir.role = "owner";
+      workspace.owner = heir.user;
+    }
+    workspace.members = others;
+    workspace.userGroups.forEach((group) => group.members.pull(userId));
+    await workspace.save();
+    await removeFromWorkspaceChannels(workspace._id, userId);
+    announceWorkspace(workspace);
+  }
+
+  // Every group they ran still needs an admin.
+  const groups = await Conversation.find({ isGroupChat: true, members: userId });
+  for (const group of groups) {
+    group.members.pull(userId);
+    group.admins.pull(userId);
+    if (String(group.admin) === String(userId)) group.admin = group.admins[0] || group.members[0];
+    if (group.admin) group.admins.addToSet(group.admin);
+    await group.save();
+    await emitConversationToMembers(group._id, "groupDetailsUpdated");
+  }
+
+  const stories = await Story.find({ author: userId }).select("mediaUrl");
+  scheduleFileCleanup(stories.map((s) => s.mediaUrl).filter(Boolean));
+
+  const sessions = await Session.find({ user: userId }).select("_id");
+
+  await Promise.all([
+    Session.deleteMany({ user: userId }),
+    PushSubscription.deleteMany({ user: userId }),
+    ScheduledMessage.deleteMany({ sender: userId }),
+    MessageReminder.deleteMany({ user: userId }),
+    Story.deleteMany({ author: userId }),
+    FriendRequest.deleteMany({ $or: [{ sender: userId }, { receiver: userId }] }),
+    User.updateMany({ friends: userId }, { $pull: { friends: userId, blockedUsers: userId } }),
+    Webhook.deleteMany({ createdBy: userId }),
+  ]);
+
+  const oldAvatar = user.avatar;
+  const suffix = String(userId).slice(-8);
+  user.firstName = "Deleted";
+  user.lastName = "Account";
+  user.username = `deleted_${suffix}_${Date.now().toString(36)}`;
+  user.email = `deleted+${suffix}.${Date.now()}@deleted.vynora.local`;
+  user.phone = undefined;
+  user.password = `Deleted-${Date.now()}-${Math.random()}`;
+  user.avatar = "/uploads/default.jpg";
+  user.status = { text: "", emoji: "" };
+  user.friends = [];
+  user.blockedUsers = [];
+  user.chatFolders = [];
+  user.deletedAt = new Date();
+  user.accountStatus = "banned";
+  user.banReason = "Account deleted by user";
+  await user.save({ validateBeforeSave: false });
+
+  if (oldAvatar && oldAvatar !== "/uploads/default.jpg") {
+    scheduleFileCleanup(oldAvatar);
+  }
+
+  try {
+    const io = getIo();
+    sessions.forEach((s) => {
+      io.to(`session:${s._id}`).emit("sessionRevoked", {
+        sessionId: String(s._id),
+        reason: "account_deleted",
+      });
+      io.in(`session:${s._id}`).disconnectSockets(true);
+    });
+  } catch (_err) {
+    /* socket optional */
+  }
+
+  res.status(200).json({ message: "Your account has been deleted." });
 };

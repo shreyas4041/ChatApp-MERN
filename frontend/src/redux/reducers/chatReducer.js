@@ -32,6 +32,11 @@ import {
   USER_STATUS_TEXT_UPDATED,
   LOGOUT,
   FETCH_SHARED_MEDIA_SUCCESS,
+  OUTBOX_ADD,
+  OUTBOX_UPDATE,
+  OUTBOX_REMOVE,
+  THREAD_REPLY_RECEIVED,
+  THREAD_UPDATED,
 } from "../types";
 
 const initialState = {
@@ -49,6 +54,8 @@ const initialState = {
   // so single-item updates know whether a conversation still belongs in it.
   listFilter: { category: null, archived: false },
   sharedMedia: {}, // conversationId -> { photos, videos, files, audio, voice, links }
+  outbox: [], // messages still being sent, or that failed
+  unreadMarker: null, // { conversationId, count } when the chat was opened
 };
 
 // Merge a (possibly partial) conversation update without losing fields the
@@ -124,6 +131,10 @@ export default function chatReducer(state = initialState, action) {
       return {
         ...state,
         conversations,
+        // "Mark unread" is the one update that changes the badge.
+        unreadCounts: payload.markedUnreadFrom
+          ? { ...state.unreadCounts, [payload._id]: payload.unreadCount }
+          : state.unreadCounts,
         activeConversation:
           state.activeConversation?._id === merged._id
             ? mergeConversation(state.activeConversation, payload)
@@ -181,6 +192,10 @@ export default function chatReducer(state = initialState, action) {
       return {
         ...state,
         activeConversation: payload,
+        unreadMarker: {
+          conversationId: payload?._id,
+          count: state.unreadCounts[payload?._id] || 0,
+        },
         messages: [],
         loadingMessages: false, // Will be set true by getConversationMessages
         loadingOlderMessages: false,
@@ -288,7 +303,7 @@ export default function chatReducer(state = initialState, action) {
         if (!state.messages.find((msg) => msg._id === payload._id)) {
           newMessages = [...state.messages, payload];
         }
-      } else if (payload.sender?._id !== action.meta?.currentUserId) {
+      } else if (payload.sender?._id !== action.meta?.currentUserId || payload.botName) {
         // Increment unread count for this conversation if not active
         newUnreadCounts[payload.conversation._id] =
           (newUnreadCounts[payload.conversation._id] || 0) + 1;
@@ -503,6 +518,25 @@ export default function chatReducer(state = initialState, action) {
           : null,
       };
     }
+    case OUTBOX_ADD:
+      return { ...state, outbox: [...state.outbox, payload] };
+    case OUTBOX_UPDATE:
+      return {
+        ...state,
+        outbox: state.outbox.map((o) => (o.clientId === payload.clientId ? { ...o, ...payload } : o)),
+      };
+    case OUTBOX_REMOVE:
+      return { ...state, outbox: state.outbox.filter((o) => o.clientId !== payload) };
+    case THREAD_REPLY_RECEIVED:
+    case THREAD_UPDATED:
+      return {
+        ...state,
+        messages: state.messages.map((msg) =>
+          msg._id === payload.rootId
+            ? { ...msg, replyCount: payload.replyCount, lastReplyAt: payload.lastReplyAt }
+            : msg,
+        ),
+      };
     default:
       return state;
   }

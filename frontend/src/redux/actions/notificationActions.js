@@ -7,9 +7,12 @@ import {
   MARK_NOTIFICATION_READ_SUCCESS,
   MARK_ALL_NOTIFICATIONS_READ_SUCCESS,
   CLEAR_NOTIFICATIONS,
+  REMOVE_NOTIFICATION,
 } from "../types";
-import { setActiveConversation } from "./chatActions";
+import { fetchConversations, setActiveConversation } from "./chatActions";
+import { fetchWorkspaces } from "./workspaceActions";
 import { toast } from "react-toastify";
+import { readableContent } from "../../utils/notifications";
 
 export const fetchNotifications = () => async (dispatch) => {
   dispatch({ type: FETCH_NOTIFICATIONS_REQUEST });
@@ -36,9 +39,6 @@ export const markNotificationAsRead = (notificationId) => async (dispatch) => {
       type: MARK_NOTIFICATION_READ_SUCCESS,
       payload: { notificationId },
     });
-    toast.success("Notification marked as read.", {
-      position: "top-right",
-    });
   } catch (err) {
     const errorMessage = err.response?.data?.message || err.message;
     console.error("Error marking notification as read:", errorMessage);
@@ -52,9 +52,6 @@ export const markAllNotificationsAsRead = () => async (dispatch) => {
     dispatch({
       type: MARK_ALL_NOTIFICATIONS_READ_SUCCESS,
     });
-    toast.success("All notifications marked as read!", {
-      position: "top-right",
-    });
   } catch (err) {
     const errorMessage = err.response?.data?.message || err.message;
     console.error("Error marking all notifications as read:", errorMessage);
@@ -66,13 +63,19 @@ export const deleteAllNotifications = () => async (dispatch) => {
   try {
     await api.delete("/notifications/delete-all");
     dispatch({ type: CLEAR_NOTIFICATIONS });
-    toast.success("All notifications deleted successfully!", {
-      position: "top-right",
-    });
   } catch (err) {
     const errorMessage = err.response?.data?.message || err.message;
     console.error(errorMessage);
     // Removed error toast
+  }
+};
+
+export const deleteNotification = (notificationId) => async (dispatch) => {
+  try {
+    await api.delete(`/notifications/${notificationId}`);
+    dispatch({ type: REMOVE_NOTIFICATION, payload: { notificationId } });
+  } catch (err) {
+    toast.error(err.response?.data?.message || "Could not remove that alert.");
   }
 };
 
@@ -92,6 +95,8 @@ export const addNotification = (notification) => (dispatch, getState) => {
     type: ADD_NOTIFICATION,
     payload: notification,
   });
+  // Do not disturb: keep it in the list, but no pop-up.
+  if (notification.silent) return;
 
   let message;
   switch (notification.type) {
@@ -123,9 +128,7 @@ export const addNotification = (notification) => (dispatch, getState) => {
       message = `${notification.content}`;
       break;
     default:
-      message = `You have a new notification from ${
-        notification.sender?.username || "Unknown"
-      }.`;
+      message = readableContent(notification.content) || "You have a new notification.";
       break;
   }
   toast.info(message, {
@@ -159,51 +162,36 @@ export const handleNotificationClick =
       case "callMissed":
         if (navigate) navigate("/calls");
         break;
-      case "newMessage":
-        const conversationId = notification.relatedEntity;
-        if (conversationId) {
-          const { chat } = getState();
-          const conversation = chat.conversations.find(
-            (c) => c._id === conversationId
-          );
-
-          if (conversation) {
-            dispatch(setActiveConversation(conversation));
-            if (navigate) navigate("/chat");
-          } else {
-            console.warn(
-              `Conversation ${conversationId} not found in state for new message notification.`
-            );
-            if (navigate) navigate("/chat");
-          }
-        }
+      case "workspaceInvite":
+        dispatch(fetchWorkspaces());
+        if (navigate) navigate("/chat");
         break;
+      case "newDeviceLogin":
+        if (navigate) navigate("/profile?tab=devices");
+        break;
+      case "reminder":
+      case "mention":
+      case "threadReply":
+      case "channelInvite":
+      case "userAddedToGroup":
+      case "groupCallStarted":
+      case "newMessage":
       case "groupMemberAdded":
       case "groupJoin":
       case "groupLeave":
       case "groupMemberRemoved":
       case "groupRenamed":
-      case "groupDeleted":
-        const groupConversationId = notification.relatedEntity;
-        if (groupConversationId) {
-          const { chat } = getState();
-          const conversation = chat.conversations.find(
-            (c) => c._id === groupConversationId
-          );
-          if (conversation) {
-            dispatch(setActiveConversation(conversation));
-            if (navigate) navigate("/chat");
-          } else if (notification.type === "groupDeleted") {
-            console.log("Notification for deleted group clicked.");
-            if (navigate) navigate("/chat");
-          } else {
-            console.warn(
-              `Group Conversation ${groupConversationId} not found in state for group notification.`
-            );
-            if (navigate) navigate("/chat");
-          }
-        }
+      case "groupDeleted": {
+        const conversationId = notification.relatedEntity;
+        if (!conversationId) break;
+        const find = () => getState().chat.conversations.find((c) => c._id === conversationId);
+        // A chat that was just created for me may not be in the list yet.
+        if (!find()) await dispatch(fetchConversations());
+        const conversation = find();
+        if (conversation) dispatch(setActiveConversation(conversation));
+        if (navigate) navigate("/chat");
         break;
+      }
       default:
         console.log(
           "Notification clicked: Unknown type. No specific navigation implemented."

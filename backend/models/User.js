@@ -52,6 +52,8 @@ const userSchema = new mongoose.Schema(
     },
     suspendedUntil: Date, // null while suspended = until an admin lifts it
     banReason: { type: String, maxlength: 500 },
+    // Set when the person deletes their own account (the record is anonymised).
+    deletedAt: Date,
     resetPasswordTokenHash: { type: String, select: false },
     resetPasswordExpires: { type: Date, select: false },
     privacy: {
@@ -69,6 +71,25 @@ const userSchema = new mongoose.Schema(
         type: Boolean,
         default: true,
       },
+      dnd: {
+        enabled: { type: Boolean, default: false },
+        start: { type: String, default: "22:00" },
+        end: { type: String, default: "07:00" },
+        // Date.getTimezoneOffset() of the browser that saved these hours.
+        tzOffset: { type: Number, default: 0 },
+      },
+    },
+    chatFolders: [
+      {
+        _id: false,
+        id: { type: String, required: true, maxlength: 40 },
+        name: { type: String, required: true, trim: true, maxlength: 30 },
+      },
+    ],
+    chatWallpaper: {
+      type: String,
+      default: "default",
+      maxlength: 40,
     },
     lastLoginAt: Date,
     lastLoginIp: String,

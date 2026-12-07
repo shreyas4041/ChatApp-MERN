@@ -7,6 +7,7 @@ import {
   MARK_ALL_NOTIFICATIONS_READ_SUCCESS,
   CLEAR_NOTIFICATIONS,
   MARK_NOTIFICATIONS_AS_READ,
+  REMOVE_NOTIFICATION,
 } from "../types";
 
 const initialState = {
@@ -79,17 +80,24 @@ export default function notificationReducer(state = initialState, action) {
 
     case CLEAR_NOTIFICATIONS:
       return initialState;
-    case MARK_NOTIFICATIONS_AS_READ:
+    // Read on another device: the badge has to go down here too.
+    case MARK_NOTIFICATIONS_AS_READ: {
+      const notifications = state.notifications.map((notif) =>
+        !payload.notificationId || notif._id === payload.notificationId
+          ? { ...notif, isRead: true }
+          : notif,
+      );
       return {
         ...state,
-        notifications: state.notifications.map((notif) =>
-          payload.notificationId
-            ? notif._id === payload.notificationId
-              ? { ...notif, isRead: true }
-              : notif
-            : { ...notif, isRead: true }
-        ),
+        notifications,
+        unreadCount: payload.notificationId ? notifications.filter((n) => !n.isRead).length : 0,
       };
+    }
+
+    case REMOVE_NOTIFICATION: {
+      const notifications = state.notifications.filter((n) => n._id !== payload.notificationId);
+      return { ...state, notifications, unreadCount: notifications.filter((n) => !n.isRead).length };
+    }
     default:
       return state;
   }

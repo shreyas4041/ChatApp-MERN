@@ -21,6 +21,7 @@ import {
 import {
   Avatar,
   Button,
+  Chip,
   ConfirmDialog,
   EmptyState,
   IconButton,
@@ -32,6 +33,7 @@ import {
   PageHeader,
   Spinner,
   Tabs,
+  cn,
 } from "../components/ui";
 import {
   acceptFriendRequest,
@@ -43,7 +45,13 @@ import {
   sendFriendRequest,
   unfriendUser,
 } from "../redux/actions/friendRequestActions";
-import { blockUser, fetchBlockedUsers, searchPeople, unblockUser } from "../redux/actions/userActions";
+import {
+  blockUser,
+  fetchBlockedUsers,
+  fetchSuggestions,
+  searchPeople,
+  unblockUser,
+} from "../redux/actions/userActions";
 import { accessOrCreateConversation, setActiveConversation } from "../redux/actions/chatActions";
 import { initiateCallAction } from "../redux/actions/callActions";
 import { CLEAR_PEOPLE_SEARCH } from "../redux/types";
@@ -54,25 +62,37 @@ const fullName = (person) => `${person?.firstName || ""} ${person?.lastName || "
 
 const ago = (date) => (date ? formatDistanceToNowStrict(new Date(date), { addSuffix: true }) : "");
 
+const statusLine = (person) =>
+  [person?.status?.emoji, person?.status?.text].filter(Boolean).join(" ");
+
+// "2 mutual friends: asha, ravi"
+const mutualLine = ({ mutualCount, mutualFriends }) => {
+  if (!mutualCount) return "New here";
+  const names = (mutualFriends || []).map((f) => f.username).join(", ");
+  return `${mutualCount} mutual ${mutualCount === 1 ? "friend" : "friends"}: ${names}`;
+};
+
 const Grid = ({ children }) => (
-  <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">{children}</ul>
+  <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">{children}</ul>
 );
 
 // One person as a card: who they are on top, what you can do underneath.
 const PersonCard = ({ person, presence, note, corner, children }) => (
-  <li className="flex animate-fade-in flex-col gap-4 rounded-3xl bg-elevated p-4">
+  <li className="flex animate-fade-in flex-col gap-3 rounded-2xl border border-line bg-surface p-4 transition hover:shadow-soft">
     <div className="flex items-start gap-3">
-      <Avatar src={person?.avatar} name={person?.username} presence={presence} size={52} />
-      <div className="min-w-0 flex-1 pt-0.5">
+      <Avatar src={person?.avatar} name={person?.username} presence={presence} size={48} round />
+      <div className="min-w-0 flex-1">
         <p className="truncate font-bold text-ink">{person?.username || "Unknown user"}</p>
         {fullName(person) && fullName(person) !== person?.username && (
           <p className="truncate text-[13px] text-muted">{fullName(person)}</p>
         )}
-        <p className="truncate text-xs text-faint">{note}</p>
+        <p className={cn("truncate text-xs", presence === "online" && note === "Online" ? "text-success" : "text-faint")}>
+          {note}
+        </p>
       </div>
       {corner}
     </div>
-    <div className="flex items-center gap-2">{children}</div>
+    <div className="mt-auto flex items-center gap-2">{children}</div>
   </li>
 );
 
@@ -83,21 +103,26 @@ const SectionTitle = ({ children, count }) => (
   </h2>
 );
 
+const Hint = ({ children }) => (
+  <p className="rounded-2xl border border-dashed border-line px-4 py-5 text-sm text-muted">{children}</p>
+);
+
 const ContactsPage = () => {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
 
   const currentUser = useSelector((s) => s.auth.user);
-  const { friends, pendingRequests, sentRequests, blockedProfiles, blockedUsers, search } = useSelector(
-    (s) => s.users,
-  );
+  const { friends, pendingRequests, sentRequests, blockedProfiles, blockedUsers, search, suggestions } =
+    useSelector((s) => s.users);
 
   const requested = params.get("tab");
   const tab = TABS.includes(requested) ? requested : "friends";
   const setTab = (value) => setParams(value === "friends" ? {} : { tab: value }, { replace: true });
 
   const [filter, setFilter] = useState("");
+  const [onlineOnly, setOnlineOnly] = useState(false);
+  const [blockedFilter, setBlockedFilter] = useState("");
   const [keyword, setKeyword] = useState("");
   const [busy, setBusy] = useState(null); // id of the card whose action is running
   const [confirm, setConfirm] = useState(null);
@@ -108,6 +133,7 @@ const ContactsPage = () => {
     dispatch(fetchPendingRequests());
     dispatch(fetchSentRequests());
     dispatch(fetchBlockedUsers());
+    dispatch(fetchSuggestions());
     return () => dispatch({ type: CLEAR_PEOPLE_SEARCH });
   }, [dispatch]);
 
@@ -168,6 +194,11 @@ const ContactsPage = () => {
   }, [friends, filter]);
 
   const onlineCount = (friends || []).filter((f) => f.online).length;
+  const onlineList = friendList.filter((f) => f.online);
+  const offlineList = friendList.filter((f) => !f.online);
+  const blockedList = blockedProfiles.filter((person) =>
+    `${person.username} ${fullName(person)}`.toLowerCase().includes(blockedFilter.trim().toLowerCase()),
+  );
   const received = pendingRequests || [];
 
   // How I am related to someone in the search results.
@@ -180,6 +211,34 @@ const ContactsPage = () => {
     if (outgoing) return { type: "outgoing", request: outgoing };
     return { type: "none" };
   };
+
+  const friendCard = (friend) => (
+    <PersonCard
+      key={friend._id}
+      person={friend}
+      presence={friend.online ? "online" : "offline"}
+      note={statusLine(friend) || (friend.online ? "Online" : friend.lastSeen ? `Seen ${ago(friend.lastSeen)}` : "Offline")}
+      corner={
+        <IconButton
+          size="sm"
+          label={`More options for ${friend.username}`}
+          onClick={(e) => setMenu({ anchor: e.currentTarget, friend })}
+        >
+          <MoreVertical size={17} />
+        </IconButton>
+      }
+    >
+      <Button size="sm" variant="soft" className="flex-1" startIcon={<MessageCircle size={15} />} onClick={() => startChat(friend)}>
+        Message
+      </Button>
+      <IconButton size="sm" label="Voice call" className="border border-line !text-accent" onClick={() => call(friend, "audio")}>
+        <Phone size={16} />
+      </IconButton>
+      <IconButton size="sm" label="Video call" className="border border-line !text-accent" onClick={() => call(friend, "video")}>
+        <Video size={16} />
+      </IconButton>
+    </PersonCard>
+  );
 
   const incomingButtons = (request) => (
     <>
@@ -218,14 +277,14 @@ const ContactsPage = () => {
     </Button>
   );
 
-  const resultCard = (person) => {
+  const resultCard = (person, strangerNote) => {
     const relation = relationOf(person);
     const note = {
       blocked: "Blocked",
       friend: "Already your friend",
       incoming: "Sent you a friend request",
       outgoing: "Waiting for a reply",
-      none: person.status?.text || (person.online ? "Online" : "Offline"),
+      none: strangerNote || statusLine(person) || (person.online ? "Online" : "Offline"),
     }[relation.type];
 
     return (
@@ -311,46 +370,44 @@ const ContactsPage = () => {
               </EmptyState>
             ) : (
               <>
-                <Input
-                  placeholder="Search your friends"
-                  aria-label="Search your friends"
-                  startIcon={<Search size={17} />}
-                  value={filter}
-                  onChange={(e) => setFilter(e.target.value)}
-                  wrapperClassName="mb-4"
-                />
+                <div className="mb-5 flex flex-wrap items-center gap-2">
+                  <Input
+                    placeholder="Search your friends"
+                    aria-label="Search your friends"
+                    startIcon={<Search size={17} />}
+                    value={filter}
+                    onChange={(e) => setFilter(e.target.value)}
+                    wrapperClassName="w-full sm:w-auto sm:flex-1"
+                  />
+                  <Chip active={!onlineOnly} onClick={() => setOnlineOnly(false)}>
+                    All {friends.length}
+                  </Chip>
+                  <Chip active={onlineOnly} onClick={() => setOnlineOnly(true)}>
+                    Online {onlineCount}
+                  </Chip>
+                </div>
+
                 {friendList.length === 0 ? (
                   <EmptyState icon={<Search size={24} />} title="No friend matches that" />
+                ) : onlineOnly && onlineList.length === 0 ? (
+                  <EmptyState icon={<Users size={24} />} title="Nobody is online right now">
+                    You can still send a message. They will see it when they come back.
+                  </EmptyState>
                 ) : (
-                  <Grid>
-                    {friendList.map((friend) => (
-                      <PersonCard
-                        key={friend._id}
-                        person={friend}
-                        presence={friend.online ? "online" : "offline"}
-                        note={friend.status?.text || (friend.online ? "Online" : friend.lastSeen ? `Seen ${ago(friend.lastSeen)}` : "Offline")}
-                        corner={
-                          <IconButton
-                            size="sm"
-                            label={`More options for ${friend.username}`}
-                            onClick={(e) => setMenu({ anchor: e.currentTarget, friend })}
-                          >
-                            <MoreVertical size={17} />
-                          </IconButton>
-                        }
-                      >
-                        <Button size="sm" className="flex-1" startIcon={<MessageCircle size={15} />} onClick={() => startChat(friend)}>
-                          Message
-                        </Button>
-                        <IconButton size="sm" label="Voice call" className="bg-surface !text-accent" onClick={() => call(friend, "audio")}>
-                          <Phone size={16} />
-                        </IconButton>
-                        <IconButton size="sm" label="Video call" className="bg-surface !text-accent" onClick={() => call(friend, "video")}>
-                          <Video size={16} />
-                        </IconButton>
-                      </PersonCard>
-                    ))}
-                  </Grid>
+                  <div className="flex flex-col gap-7">
+                    {onlineList.length > 0 && (
+                      <section>
+                        <SectionTitle count={onlineList.length}>Online</SectionTitle>
+                        <Grid>{onlineList.map(friendCard)}</Grid>
+                      </section>
+                    )}
+                    {!onlineOnly && offlineList.length > 0 && (
+                      <section>
+                        <SectionTitle count={offlineList.length}>Offline</SectionTitle>
+                        <Grid>{offlineList.map(friendCard)}</Grid>
+                      </section>
+                    )}
+                  </div>
                 )}
               </>
             )}
@@ -362,9 +419,7 @@ const ContactsPage = () => {
             <section>
               <SectionTitle count={received.length}>Received</SectionTitle>
               {received.length === 0 ? (
-                <p className="rounded-2xl bg-elevated px-4 py-5 text-sm text-muted">
-                  No new requests. When someone adds you, it shows up here.
-                </p>
+                <Hint>No new requests. When someone adds you, it shows up here.</Hint>
               ) : (
                 <Grid>
                   {received.map((request) => (
@@ -379,9 +434,7 @@ const ContactsPage = () => {
             <section>
               <SectionTitle count={sentRequests.length}>Sent</SectionTitle>
               {sentRequests.length === 0 ? (
-                <p className="rounded-2xl bg-elevated px-4 py-5 text-sm text-muted">
-                  You have no requests waiting for an answer.
-                </p>
+                <Hint>You have no requests waiting for an answer.</Hint>
               ) : (
                 <Grid>
                   {sentRequests.map((request) => (
@@ -413,11 +466,23 @@ const ContactsPage = () => {
               wrapperClassName="mb-4"
             />
             {!keyword.trim() ? (
-              <EmptyState icon={<Search size={24} />} title="Find someone">
-                Type a name or email. A mobile number has to be typed in full, with country code.
-              </EmptyState>
+              <>
+                <p className="mb-6 text-sm text-muted">
+                  Type a name or email. A mobile number has to be typed in full, with country code.
+                </p>
+                {suggestions.length > 0 ? (
+                  <section>
+                    <SectionTitle count={suggestions.length}>People you may know</SectionTitle>
+                    <Grid>{suggestions.map((person) => resultCard(person, mutualLine(person)))}</Grid>
+                  </section>
+                ) : (
+                  <EmptyState icon={<Search size={24} />} title="Find someone">
+                    Search above to add someone new.
+                  </EmptyState>
+                )}
+              </>
             ) : search.results.length > 0 ? (
-              <Grid>{search.results.map(resultCard)}</Grid>
+              <Grid>{search.results.map((person) => resultCard(person))}</Grid>
             ) : (
               !search.loading &&
               search.keyword === keyword.trim() && (
@@ -429,28 +494,63 @@ const ContactsPage = () => {
           </>
         )}
 
-        {tab === "blocked" &&
-          (blockedProfiles.length === 0 ? (
-            <EmptyState icon={<ShieldOff size={24} />} title="Nobody is blocked">
-              People you block can't message you, call you or send requests.
-            </EmptyState>
-          ) : (
-            <Grid>
-              {blockedProfiles.map((person) => (
-                <PersonCard key={person._id} person={person} note="Blocked">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="flex-1 bg-surface"
-                    loading={busy === person._id}
-                    onClick={() => run(person._id, unblockUser(person._id))}
-                  >
-                    Unblock
-                  </Button>
-                </PersonCard>
-              ))}
-            </Grid>
-          ))}
+        {tab === "blocked" && (
+          <>
+            {blockedProfiles.length > 0 && (
+              <div className="mb-4 flex items-start gap-3 rounded-2xl bg-elevated p-4">
+                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-danger/10 text-danger">
+                  <ShieldOff size={19} />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-ink">
+                    {blockedProfiles.length === 1 ? "1 person is blocked" : `${blockedProfiles.length} people are blocked`}
+                  </p>
+                  <p className="text-[13px] text-muted">
+                    Blocked people can't message you, call you or send requests.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {blockedProfiles.length === 0 ? (
+              <EmptyState icon={<Ban size={24} />} title="Nobody is blocked">
+                Blocked people can't message you, call you or send requests. To block someone, open the menu on their card in Friends.
+              </EmptyState>
+            ) : (
+              <>
+                {blockedProfiles.length > 5 && (
+                  <Input
+                    placeholder="Search blocked people"
+                    aria-label="Search blocked people"
+                    startIcon={<Search size={17} />}
+                    value={blockedFilter}
+                    onChange={(e) => setBlockedFilter(e.target.value)}
+                    wrapperClassName="mb-3"
+                  />
+                )}
+                <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line">
+                  {blockedList.map((person) => (
+                    <li key={person._id} className="flex items-center gap-3 px-3 py-3 sm:px-4">
+                      <Avatar src={person.avatar} name={person.username} size={44} round className="opacity-60 grayscale" />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-semibold text-ink">{person.username}</p>
+                        {fullName(person) && <p className="truncate text-[13px] text-muted">{fullName(person)}</p>}
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        loading={busy === person._id}
+                        onClick={() => run(person._id, unblockUser(person._id))}
+                      >
+                        Unblock
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </>
+        )}
       </PageBody>
 
       <Menu open={Boolean(menu)} anchorEl={menu?.anchor} onClose={() => setMenu(null)} placement="bottom-end">
