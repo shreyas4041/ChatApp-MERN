@@ -45,9 +45,6 @@ const recordingSchema = new mongoose.Schema(
         maxlength: 80,
       },
     ],
-    driveFileId: String,
-    driveWebViewLink: String,
-    syncedToDriveAt: Date,
   },
   { timestamps: true },
 );

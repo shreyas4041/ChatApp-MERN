@@ -12,11 +12,6 @@ const {
   uploadRecording,
   deleteRecording,
   emailRecording,
-  getDriveStatus,
-  getDriveAuthUrl,
-  driveCallback,
-  syncRecordingToDrive,
-  disconnectDrive,
 } = wrapController(recordingController);
 
 const recordingsDir = path.join(__dirname, "../uploads/recordings");
@@ -43,15 +38,9 @@ const upload = multer({
 
 const router = express.Router();
 
-router.get("/drive/status", protect, getDriveStatus);
-router.get("/drive/auth-url", protect, getDriveAuthUrl);
-router.get("/drive/callback", driveCallback);
-router.delete("/drive/disconnect", protect, disconnectDrive);
-
 router.get("/", protect, listRecordings);
 router.post("/", protect, uploadLimiter, upload.single("recording"), uploadRecording);
 router.delete("/:id", protect, messageMutationLimiter, deleteRecording);
 router.post("/:id/email", protect, messageMutationLimiter, emailRecording);
-router.post("/:id/drive", protect, messageMutationLimiter, syncRecordingToDrive);
 
 module.exports = router;

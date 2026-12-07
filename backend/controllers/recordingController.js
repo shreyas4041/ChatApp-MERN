@@ -1,9 +1,7 @@
 const Recording = require("../models/Recording");
-const User = require("../models/User");
 const config = require("../config");
 const { scheduleFileCleanup } = require("../services/fileCleanupService");
 const { sendEmail } = require("../services/emailService");
-const drive = require("../services/googleDriveService");
 const { isValidObjectId } = require("../utils/validation");
 
 exports.listRecordings = async (req, res) => {
@@ -50,19 +48,6 @@ exports.uploadRecording = async (req, res) => {
     participants,
   });
 
-  // Auto-sync to the user's connected Google Drive if enabled.
-  if (req.user.googleDrive?.connected && drive.isConfigured()) {
-    try {
-      const uploaded = await drive.uploadRecordingToDrive(req.user._id, recording);
-      recording.driveFileId = uploaded.id;
-      recording.driveWebViewLink = uploaded.webViewLink;
-      recording.syncedToDriveAt = new Date();
-      await recording.save();
-    } catch (err) {
-      console.warn("[recordings] Auto Google Drive sync failed:", err.message);
-    }
-  }
-
   res.status(201).json(recording);
 };
 
@@ -85,7 +70,7 @@ exports.emailRecording = async (req, res) => {
   if (!recording) return res.status(404).json({ message: "Recording not found" });
 
   const baseUrl = config.allowedOrigins[0] || `http://localhost:${config.port}`;
-  const link = recording.driveWebViewLink || `${baseUrl}${recording.fileUrl}`;
+  const link = `${baseUrl}${recording.fileUrl}`;
 
   const result = await sendEmail({
     to: req.user.email,
@@ -100,71 +85,4 @@ exports.emailRecording = async (req, res) => {
       : `Recording link logged for ${req.user.email} (configure SMTP to send email)`,
     link,
   });
-};
-
-exports.getDriveStatus = async (req, res) => {
-  res.json({
-    configured: drive.isConfigured(),
-    connected: Boolean(req.user.googleDrive?.connected),
-    email: req.user.googleDrive?.email || req.user.email,
-  });
-};
-
-exports.getDriveAuthUrl = async (req, res) => {
-  if (!drive.isConfigured()) {
-    return res.status(400).json({
-      message: "Google Drive OAuth is not configured on the server (set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET).",
-    });
-  }
-  const url = drive.getAuthUrl(req.user._id, req.user.email);
-  res.json({ url });
-};
-
-exports.driveCallback = async (req, res) => {
-  const { code, state } = req.query;
-  const frontendUrl = config.allowedOrigins[0] || "http://localhost:3000";
-  if (!code || !state) {
-    return res.redirect(`${frontendUrl}/calls?tab=recordings&drive=error`);
-  }
-  try {
-    await drive.exchangeCodeAndSave(String(code), String(state));
-    return res.redirect(`${frontendUrl}/calls?tab=recordings&drive=connected`);
-  } catch (err) {
-    console.error("[driveCallback] failed:", err.message);
-    return res.redirect(`${frontendUrl}/calls?tab=recordings&drive=error`);
-  }
-};
-
-exports.syncRecordingToDrive = async (req, res) => {
-  const { id } = req.params;
-  if (!isValidObjectId(id)) return res.status(400).json({ message: "Invalid recording ID" });
-
-  const recording = await Recording.findOne({ _id: id, owner: req.user._id });
-  if (!recording) return res.status(404).json({ message: "Recording not found" });
-
-  try {
-    const uploaded = await drive.uploadRecordingToDrive(req.user._id, recording);
-    recording.driveFileId = uploaded.id;
-    recording.driveWebViewLink = uploaded.webViewLink;
-    recording.syncedToDriveAt = new Date();
-    await recording.save();
-    res.json(recording);
-  } catch (err) {
-    res.status(400).json({ message: err.message });
-  }
-};
-
-exports.disconnectDrive = async (req, res) => {
-  await User.updateOne(
-    { _id: req.user._id },
-    {
-      $set: { "googleDrive.connected": false, "googleDrive.email": "" },
-      $unset: {
-        "googleDrive.accessToken": 1,
-        "googleDrive.refreshToken": 1,
-        "googleDrive.expiresAt": 1,
-      },
-    },
-  );
-  res.json({ connected: false });
 };

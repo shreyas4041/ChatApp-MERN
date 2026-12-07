@@ -30,9 +30,9 @@ A full-stack real-time messaging, group collaboration, and WebRTC audio/video ca
 - **Group Meetings (`/meet/:code`):** Mesh WebRTC video rooms with lobby preview, active-speaker highlighting, in-meeting chat, raise hand, emoji reactions, waiting room, host controls (admit/reject, mute all, mute/kick participant), and background blur.
 - **In-Call Device Switcher:** Switch microphone, camera, and speaker outputs (`setSinkId`) mid-call without dropping the connection.
 
-### Recordings Vault & Drive Sync
-- **Vynora Recordings Vault (`/calls?tab=recordings`):** Automatically saves `.webm` call and meeting recordings per owner alongside local downloads, with inline playback, download, deletion, and email link sharing.
-- **Optional Google Drive Sync:** Supports OAuth2 upload directly to each user's `"Vynora Recordings"` Google Drive folder when `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are configured.
+### Recordings Vault & Local Media Storage
+- **Vynora Recordings Vault (`/calls?tab=recordings`):** Automatically saves `.webm` call and meeting recordings per user into `backend/uploads/recordings` alongside browser downloads, with inline video playback, download, deletion, and email link sharing.
+- **Local File & Photo Storage:** Chat photos, videos, voice notes, documents, and profile/group avatars are stored locally under `backend/uploads/` (`photos/`, `videos/`, `audios/`, `documents/`, `others/`, `avatars/`, and `recordings/`) with automatic orphaned-file cleanup.
 
 ### Account, Safety, Admin & PWA
 - **Auth & Privacy:** JWT sessions with revocation, forgot/reset password flow, active device sessions manager, privacy visibility controls (`online`, `lastSeen`, read receipts), blocking, and user/message reporting.
@@ -100,7 +100,14 @@ cd ../frontend && npm install
 
 ### 3. Configure environment variables
 
-Create `backend/.env`:
+Copy the example environment files and customize them for your environment:
+
+```bash
+cp backend/.env.example backend/.env
+cp frontend/.env.example frontend/.env
+```
+
+Key values in `backend/.env`:
 
 ```env
 PORT=8080
@@ -109,17 +116,12 @@ JWT_SECRET=your_super_secret_jwt_key
 JWT_EXPIRES_IN=7d
 FRONTEND_URL=http://localhost:3001
 NODE_ENV=development
-
-# Optional integrations
-# REDIS_URL=redis://127.0.0.1:6379
-# GOOGLE_CLIENT_ID=your_google_oauth_client_id
-# GOOGLE_CLIENT_SECRET=your_google_oauth_client_secret
-# GOOGLE_DRIVE_REDIRECT_URI=http://localhost:8080/api/recordings/drive/callback
-# TURN_URLS=turn:your-turn-host:3478
-# TURN_SECRET=your_turn_secret
+APP_NAME=Vynora
 ```
 
-Create `frontend/.env`:
+See [backend/.env.example](backend/.env.example) for optional settings (`REDIS_URL`, SMTP email, STUN/TURN WebRTC relays, `ADMIN_EMAILS`, and VAPID keys).
+
+Key values in `frontend/.env`:
 
 ```env
 REACT_APP_API_URL=http://localhost:8080/api

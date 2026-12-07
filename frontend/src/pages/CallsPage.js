@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useSearchParams } from "react-router-dom";
-import { toast } from "react-toastify";
 import {
   Phone,
   PhoneIncoming,
@@ -68,20 +67,6 @@ const CallsPage = () => {
   const { calls, filter, loading, loadingMore, hasMore, error } = useSelector((state) => state.callHistory);
 
   const unseenMissed = useSelector((state) => state.callHistory.unseenMissed);
-
-  useEffect(() => {
-    const driveState = searchParams.get("drive");
-    const driveError = searchParams.get("drive_error");
-    if (driveState === "connected") {
-      toast.success("Google Drive connected for your recordings!");
-      searchParams.delete("drive");
-      setSearchParams(searchParams, { replace: true });
-    } else if (driveError) {
-      toast.error(`Google Drive error: ${driveError}`);
-      searchParams.delete("drive_error");
-      setSearchParams(searchParams, { replace: true });
-    }
-  }, [searchParams, setSearchParams]);
 
   useEffect(() => {
     dispatch(fetchCallHistory("all"));

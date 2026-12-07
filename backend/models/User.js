@@ -70,13 +70,6 @@ const userSchema = new mongoose.Schema(
         default: true,
       },
     },
-    googleDrive: {
-      connected: { type: Boolean, default: false },
-      email: { type: String, default: "" },
-      accessToken: { type: String, select: false },
-      refreshToken: { type: String, select: false },
-      expiresAt: { type: Date, select: false },
-    },
     lastLoginAt: Date,
     lastLoginIp: String,
     // Hashes of "browser|OS" seen before: a new one triggers a login alert.

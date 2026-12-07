@@ -8,6 +8,9 @@ frontend/node_modules/
 .env.*
 backend/.env
 frontend/.env
+!.env.example
+!backend/.env.example
+!frontend/.env.example
 backend/.vapid.json
 
 # Build outputs

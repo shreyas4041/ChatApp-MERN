@@ -525,11 +525,6 @@ test("Full-stack API integration suite", async (t) => {
     assert.equal(esc.status, 201);
     assert.ok(esc.data.code);
 
-    const driveStatus = await apiFetch("/recordings/drive/status", { token: aliceToken });
-    assert.equal(driveStatus.status, 200);
-    assert.equal(driveStatus.data.configured, false);
-    assert.equal(driveStatus.data.connected, false);
-
     const fd = new FormData();
     fd.append("recording", new Blob(["dummy-webm-bytes"], { type: "video/webm" }), "call.webm");
     fd.append("title", "Call with Bob");
