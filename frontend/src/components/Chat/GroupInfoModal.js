@@ -251,29 +251,31 @@ const GroupInfoModal = ({ open, onClose, conversation, currentUser }) => {
           </>
         )}
 
-        {isAdmin && !isChannel && (
+        {(isAdmin || canManageChannel) && (
           <div className="mb-5 space-y-3 rounded-2xl border border-line bg-elevated/50 p-3.5">
-            <label className="flex cursor-pointer items-center justify-between gap-3">
-              <div>
-                <p className="text-sm font-semibold text-ink">Only admins can post</p>
-                <p className="text-xs text-muted">Restrict sending messages to group admins.</p>
-              </div>
-              <input
-                type="checkbox"
-                checked={Boolean(conversation.onlyAdminsCanPost)}
-                disabled={busy === "settings"}
-                onChange={(e) =>
-                  run("settings", () =>
-                    dispatch(updateGroupSettings(conversation._id, { onlyAdminsCanPost: e.target.checked })),
-                  )
-                }
-                className="h-4 w-4 rounded border-line text-accent"
-              />
-            </label>
+            {!isChannel && (
+              <label className="flex cursor-pointer items-center justify-between gap-3">
+                <div>
+                  <p className="text-sm font-semibold text-ink">Only admins can post</p>
+                  <p className="text-xs text-muted">Restrict sending messages to group admins.</p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={Boolean(conversation.onlyAdminsCanPost)}
+                  disabled={busy === "settings"}
+                  onChange={(e) =>
+                    run("settings", () =>
+                      dispatch(updateGroupSettings(conversation._id, { onlyAdminsCanPost: e.target.checked })),
+                    )
+                  }
+                  className="h-4 w-4 rounded border-line text-accent"
+                />
+              </label>
+            )}
 
-            <div className="border-t border-line pt-3">
+            <div className={!isChannel ? "border-t border-line pt-3" : ""}>
               <p className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted">
-                <Link2 size={13} /> Group invite link
+                <Link2 size={13} /> {isChannel ? "Single-channel guest link" : "Group invite link"}
               </p>
               {inviteUrl ? (
                 <div className="space-y-2">

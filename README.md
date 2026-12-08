@@ -1,6 +1,6 @@
 # Vynora
 
-A full-stack real-time messaging, group collaboration, and WebRTC audio/video calling platform built with React, Node.js, Express, MongoDB, Socket.IO, and Tailwind CSS.
+A full-stack real-time messaging, workspace collaboration, and WebRTC audio/video calling platform built with React, Node.js, Express, MongoDB, Socket.IO, and Tailwind CSS.
 
 ![React](https://img.shields.io/badge/React-18-61DAFB?style=flat-square&logo=react&logoColor=black)
 ![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-3-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white)
@@ -11,33 +11,42 @@ A full-stack real-time messaging, group collaboration, and WebRTC audio/video ca
 
 ---
 
-## Key Features
+## Feature Tour
 
-### Chat & Messaging
-- **1:1 & Group Chat:** Instant messaging over Socket.IO with replies, forwarding, editing, typing indicators, `@mentions` in groups, pinned messages, starred messages, drafts (local + synced), and categories (`personal`, `work`, `news`, `friends`).
-- **Voice Notes:** Hold-to-record (or tap for hands-free) audio recording with a live volume waveform preview, listen-before-send preview, and **`1x` / `1.5x` / `2x`** playback speed controls.
-- **Rich Sharing & Utilities:** Polls, scheduled messages, disappearing messages, GIFs & stickers, link previews (with SSRF protections), location & contact sharing, and 25 MB file/media attachments with PDF preview.
-- **Global & Scoped Search:** Search across all conversations or inside a specific chat from the server.
-- **Scoped Deletion & Multi-Tab Sync:** **Delete for me** vs **Delete for everyone** on individual messages, chat clearing, and full conversations—plus real-time socket synchronization across all of a user's open tabs and read-receipt timestamps (**Sent** / **Read by…** / **Message info**).
+| Feature Area | What It Includes | Key Screens / Routes |
+| :--- | :--- | :--- |
+| **1:1 & Group Chat** | Real-time Socket.IO messaging, replies, threaded discussions, forwarding, editing, typing indicators, `@mentions`, pinned & starred messages, drafts, custom chat folders, wallpapers, and `All / Personal / Work` sidebar filtering | `/chat` |
+| **Workspaces & Channels** | Public/private channels, workspace roles (`owner`, `admin`, `member`, `guest`), custom emojis, **Single-Channel Guest Access** (join one channel via invite link without full workspace access), and channel archiving | `/chat` |
+| **Channel Collaboration** | **Persistent Notes & Shared Checklists**, **Per-Channel Notification Levels** (`All` / `Mentions & Keywords` / `Muted`) + custom keyword alerts, slash commands (`/meet`, `/poll`, `/remind`, `/shrug`), and **Incoming & Outgoing Webhooks** (HMAC-SHA256 signed) | `/chat` (Channel Info) |
+| **Voice & Media** | Hold-to-record voice notes with waveform + `1x`/`1.5x`/`2x` playback, **Voice Note Transcription** (Web Speech API + editable transcripts), **Inline Message Translation** (`EN`, `HI`, `GU`, `ES`, `FR`), GIFs/stickers, polls, and 25 MB attachments | `/chat` |
+| **Calls & Meetings** | 1:1 WebRTC calls (call waiting, hold/swap, escalate to meeting, Picture-in-Picture), mesh/LiveKit-ready group rooms (`/meet/:code`), shared whiteboard, **Push-to-Talk (`Space`)**, attendance tracking, and **`.ics` Calendar Invites** (daily/weekly recurrence) | `/calls`, `/meetings`, `/meet/:code` |
+| **Recordings Vault** | Local `.webm` call & meeting recordings saved in `backend/uploads/recordings` with playback, download, email link sharing, and editable **Recording Transcripts** | `/calls?tab=recordings` |
+| **Stories, Safety & Admin** | 24-hour friend stories, privacy & Do-Not-Disturb hours, blocking/reporting, active sessions, account data export/deletion, and Admin moderation console | `/people`, `/settings`, `/admin` |
 
-### Voice, Video & Group Meetings
-- **1:1 Calling:** Peer-to-peer WebRTC voice and video calls with screen sharing, camera/mic toggles, background blur, ringtones, call timer, and call recording.
-- **Advanced Call Concurrency:**
-  - Busy and in-meeting detection (`"in_meeting"` / `"on_call"` notifications).
-  - **Call Waiting:** Receive incoming calls while already on a call with **Hold & Answer** or **Decline**.
-  - **Hold, Resume & Swap:** Put calls on hold with a soft hold chime, swap between an active and held call, and automatically promote a held call when the active call ends.
-  - **Escalate to Group Call:** Add one or more users to a running 1:1 call to upgrade both participants seamlessly into a live meeting room.
-- **Group Meetings (`/meet/:code`):** Mesh WebRTC video rooms with lobby preview, active-speaker highlighting, in-meeting chat, raise hand, emoji reactions, waiting room, host controls (admit/reject, mute all, mute/kick participant), and background blur.
-- **In-Call Device Switcher:** Switch microphone, camera, and speaker outputs (`setSinkId`) mid-call without dropping the connection.
+> **Tip for adding screenshots:** Drop PNG/JPG captures into `docs/screenshots/` (for example `chat-workspace.png`, `channel-notes-tasks.png`, `meetings-calendar.png`, `calls-vault.png`) and link them here with `![Chat Workspace](./docs/screenshots/chat-workspace.png)`.
 
-### Recordings Vault & Local Media Storage
-- **Vynora Recordings Vault (`/calls?tab=recordings`):** Automatically saves `.webm` call and meeting recordings per user into `backend/uploads/recordings` alongside browser downloads, with inline video playback, download, deletion, and email link sharing.
-- **Local File & Photo Storage:** Chat photos, videos, voice notes, documents, and profile/group avatars are stored locally under `backend/uploads/` (`photos/`, `videos/`, `audios/`, `documents/`, `others/`, `avatars/`, and `recordings/`) with automatic orphaned-file cleanup.
+---
+
+## Key Features in Detail
+
+### Chat, Threads & Workspace Collaboration
+- **Focused Navigation:** Switch seamlessly between **All**, **Personal** (DMs/groups), and **Work** (channels) in the sidebar header alongside custom chat folders, global/scoped message search, and a `Ctrl+K` quick switcher.
+- **Per-Channel Notification Levels & Keyword Alerts:** Set each channel to **All messages**, **@Mentions & keyword alerts**, or **Muted**, and trigger alerts on custom keywords (e.g. `deploy`, `incident`).
+- **Persistent Channel Notes & Checklists:** Keep team decisions and action items organized right inside the **Notes & Tasks** tab of the Channel Info panel with real-time sync.
+- **Slash Commands & Webhooks:** Run `/meet`, `/poll`, `/remind`, and `/shrug` directly from the composer; connect external bots via **Incoming Webhooks** or send HMAC-SHA256 (`X-Vynora-Signature`) events via **Outgoing Webhooks**.
+- **Single-Channel Guest Access:** Share a channel invite link so external collaborators can join *only* that channel as a `guest` without exposing the rest of the workspace.
+- **Inline Translation & Voice Transcripts:** Translate text messages inline (`EN`, `HI`, `GU`, `ES`, `FR`) and capture/edit searchable transcripts for voice messages.
+
+### Voice, Video, Meetings & Calendar
+- **1:1 Calling & Concurrency:** Peer-to-peer WebRTC voice/video calls with screen sharing, background blur, call waiting, hold/resume/swap, Picture-in-Picture (PiP), and 1-click escalation into a multi-party meeting.
+- **Group Meetings (`/meet/:code`):** Lobby preview, active-speaker highlighting, shared whiteboard, in-meeting chat, raise hand, emoji reactions, waiting room, **Push-to-Talk** (hold `Space`), and optional **LiveKit SFU** adapter (`GET /api/meetings/:code/sfu-token`, falling back cleanly to 6-person WebRTC mesh when unconfigured).
+- **`.ics` Calendar Invites:** Download RFC 5545 `.ics` invites (including `RRULE:FREQ=DAILY` / `RRULE:FREQ=WEEKLY` for repeating meetings) directly from the Meetings page or schedule modal.
+- **Recordings Vault & Local Storage:** All recordings, chat media, documents, and avatars are stored locally under `backend/uploads/` (`photos/`, `videos/`, `audios/`, `documents/`, `others/`, `avatars/`, `recordings/`) with automatic orphaned-file cleanup and editable recording transcripts.
 
 ### Account, Safety, Admin & PWA
-- **Auth & Privacy:** JWT sessions with revocation, forgot/reset password flow, active device sessions manager, privacy visibility controls (`online`, `lastSeen`, read receipts), blocking, and user/message reporting.
-- **Notifications & i18n:** Mute chats cleanly, desktop notifications + Web Push (VAPID), and UI localization in **English**, **Hindi**, and **Gujarati**.
-- **Admin Console (`/admin`):** Overview metrics, user account suspension/ban/restore controls, report triage, audit logs, and live error logs.
+- **Auth & Privacy:** JWT sessions with revocation, forgot/reset password flow, active device sessions manager, privacy visibility controls (`online`, `lastSeen`, read receipts), Do-Not-Disturb hours, blocking, reporting, and GDPR-style data export / account deletion.
+- **Notifications & i18n:** Desktop notifications, Web Push (VAPID), and UI localization in **English**, **Hindi**, and **Gujarati**.
+- **Admin Console (`/admin`):** Overview metrics, user suspension/ban/restore controls, report triage, audit logs, and live error logs.
 - **Installable PWA:** Web manifest, custom Vynora branding/favicon, and offline-capable service worker (`sw.js`).
 
 ---
@@ -51,7 +60,8 @@ A full-stack real-time messaging, group collaboration, and WebRTC audio/video ca
 | **Backend** | Node.js, Express 4 | REST API, Multer uploads, auth & rate limiting |
 | **Real-Time & Calls** | Socket.IO 4, WebRTC (`RTCPeerConnection`), BullMQ (optional Redis) | Chat/presence sync, signaling, scheduled & cleanup jobs |
 | **Database** | MongoDB, Mongoose 7 | Users, conversations, messages, calls, meetings, recordings, reports |
-| **Security** | `jsonwebtoken`, `bcryptjs`, Helmet, `express-rate-limit`, `validator` | Auth, HTTP hardening, input/NoSQL sanitization |
+| **Testing** | Node `--test`, React Testing Library / Jest, Playwright | Backend API integration tests, frontend component tests, two-browser E2E specs |
+| **Security** | `jsonwebtoken`, `bcryptjs`, Helmet, `express-rate-limit`, `validator` | Auth, HTTP hardening, input/NoSQL sanitization, HMAC-SHA256 webhooks |
 
 ---
 
@@ -81,7 +91,7 @@ flowchart LR
 ## Setup Steps
 
 ### Prerequisites
-- **Node.js** (v18+ recommended) & **npm**
+- **Node.js** (v18+ recommended, v20 used in CI) & **npm**
 - **MongoDB** (local instance or MongoDB Atlas URI)
 
 ### 1. Clone the repository
@@ -119,7 +129,7 @@ NODE_ENV=development
 APP_NAME=Vynora
 ```
 
-See [backend/.env.example](backend/.env.example) for optional settings (`REDIS_URL`, SMTP email, STUN/TURN WebRTC relays, `ADMIN_EMAILS`, and VAPID keys).
+See [backend/.env.example](backend/.env.example) for optional settings (`REDIS_URL`, SMTP email, STUN/TURN WebRTC relays, `ADMIN_EMAILS`, `VAPID_*`, `LIVEKIT_*`, and `LIBRETRANSLATE_URL`).
 
 Key values in `frontend/.env`:
 
@@ -147,8 +157,11 @@ npm start
 cd backend && npm test
 
 # Frontend unit & component tests
-cd frontend && npm test -- --watchAll=false
+cd frontend && CI=true npm test -- --watchAll=false
 
 # Frontend production build
 cd frontend && npm run build
+
+# Optional: Two-browser Playwright E2E tests (with backend + frontend running)
+npx playwright test
 ```

@@ -102,6 +102,9 @@ const serializeForUser = (conversation, userId, extra = {}) => {
   const adminIds = new Set((plain.admins || []).map(idOf));
   if (plain.admin) adminIds.add(idOf(plain.admin));
   plain.adminIds = [...adminIds];
+  const guestMemberIds = (plain.guestMembers || []).map(idOf);
+  plain.guestMemberIds = guestMemberIds;
+  plain.isGuest = guestMemberIds.includes(idOf(userId));
 
   return {
     ...plain,

@@ -122,6 +122,7 @@ const ConversationList = ({
   const [newAnchor, setNewAnchor] = useState(null);
   const [dialog, setDialog] = useState(null); // "channel" | "browse" | "folders"
   const [collapsed, setCollapsed] = useState({});
+  const [contextFilter, setContextFilter] = useState("all"); // "all" | "personal" | "workspace"
 
   const folders = savedFolders?.length ? savedFolders : DEFAULT_FOLDERS;
   const filters = [
@@ -188,10 +189,14 @@ const ConversationList = ({
   };
 
   const filtered = useMemo(() => {
-    // Channels belong to one workspace (or to Home); other chats show everywhere.
-    const here = conversations.filter(
-      (c) => !c.isChannel || (c.workspace || null) === (workspaceId || null),
-    );
+    // Channels belong to one workspace (or to Home), plus single-channel guest memberships.
+    const here = conversations.filter((c) => {
+      const inContext = !c.isChannel || (c.workspace || null) === (workspaceId || null) || c.isGuest;
+      if (!inContext) return false;
+      if (contextFilter === "personal") return !c.isChannel;
+      if (contextFilter === "workspace") return Boolean(c.isChannel);
+      return true;
+    });
     const term = searchTerm.trim().toLowerCase();
     if (!term) return here;
     return here.filter((conversation) => {
@@ -200,7 +205,7 @@ const ConversationList = ({
         : getOtherMember(conversation, currentUser)?.username;
       return name?.toLowerCase().includes(term);
     });
-  }, [conversations, searchTerm, currentUser, workspaceId]);
+  }, [conversations, searchTerm, currentUser, workspaceId, contextFilter]);
 
   const previewText = (conversation) => {
     const localDraft = loadLocalDraft(currentUser?._id, conversation._id).text;
@@ -240,23 +245,40 @@ const ConversationList = ({
     <div className="flex h-full min-h-0 flex-col">
       <div className="safe-top px-3 pb-2 pt-3">
         <div className="mb-2 flex items-center justify-between gap-2">
-          <WorkspaceSwitcher />
-          <span className="text-sm font-semibold text-muted md:hidden">{APP_NAME}</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <Input
-            placeholder={t("chat.searchPlaceholder")}
-            aria-label="Search chats and messages"
-            startIcon={<Search size={17} />}
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            wrapperClassName="flex-1"
-            className="!h-10 !border-transparent !bg-elevated text-sm"
-          />
+          <div className="flex min-w-0 items-center gap-1.5">
+            <WorkspaceSwitcher />
+            <div className="flex rounded-lg bg-elevated p-0.5 text-[11px]">
+              {[
+                ["all", "All"],
+                ["personal", "Personal"],
+                ["workspace", "Work"],
+              ].map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setContextFilter(key)}
+                  className={cn(
+                    "rounded-md px-2 py-0.5 font-medium transition",
+                    contextFilter === key ? "bg-surface text-ink shadow-sm" : "text-muted hover:text-ink",
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
           <IconButton label="New group or channel" tone="accent" onClick={(e) => setNewAnchor(e.currentTarget)}>
-            <Plus size={20} />
+            <Plus size={19} />
           </IconButton>
         </div>
+        <Input
+          placeholder={t("chat.searchPlaceholder")}
+          aria-label="Search chats and messages"
+          startIcon={<Search size={17} />}
+          value={searchTerm}
+          onChange={(e) => setSearchTerm(e.target.value)}
+          className="!h-10 !border-transparent !bg-elevated text-sm"
+        />
 
         <div className="no-scrollbar -mx-4 mt-3 flex gap-2 overflow-x-auto px-4">
           {filters.map((filter) => (

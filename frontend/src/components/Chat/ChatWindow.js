@@ -44,7 +44,7 @@ import LocationContactModal from "./LocationContactModal";
 import StarredMessagesModal from "./StarredMessagesModal";
 import ReadReceiptsModal from "./ReadReceiptsModal";
 import ReportUserModal from "../Safety/ReportUserModal";
-import { Alert, Avatar, Button, Chip, IconButton, Menu, MenuDivider, MenuItem, Modal, Skeleton } from "../ui";
+import { Alert, Avatar, Button, Chip, IconButton, Menu, MenuDivider, MenuItem, Modal, Skeleton, cn } from "../ui";
 import {
   accessOrCreateConversation,
   addUserToGroup,
@@ -106,12 +106,6 @@ const DateSeparator = ({ date }) => (
     </span>
   </div>
 );
-
-const NOTIFY_OPTIONS = [
-  { value: "all", label: "Notify: every message" },
-  { value: "mentions", label: "Notify: mentions only" },
-  { value: "off", label: "Notify: nothing" },
-];
 
 const UnreadDivider = () => (
   <div className="my-3 flex items-center gap-3" data-unread-divider>
@@ -670,9 +664,16 @@ const ChatWindow = ({ onToggleUserInfo, onBack }) => {
             </IconButton>
           )}
           {isChannel ? (
-            <IconButton label="Start or join huddle" onClick={startHuddle} disabled={archived}>
-              <Headphones size={20} strokeWidth={1.8} />
-            </IconButton>
+            <button
+              type="button"
+              onClick={startHuddle}
+              disabled={archived}
+              title="Start or join huddle"
+              className="inline-flex h-9 items-center gap-1.5 rounded-full bg-elevated px-3 text-xs font-semibold text-ink ring-1 ring-line transition hover:bg-surface disabled:opacity-50"
+            >
+              <Headphones size={16} strokeWidth={1.8} />
+              <span className="hidden sm:inline">Huddle</span>
+            </button>
           ) : (
             <>
               <IconButton label={isGroup ? "Group voice call" : "Voice call"} onClick={() => handleCall("audio")} disabled={callDisabled}>
@@ -687,7 +688,10 @@ const ChatWindow = ({ onToggleUserInfo, onBack }) => {
             <MoreVertical size={20} strokeWidth={1.8} />
           </IconButton>
 
-          <Menu open={Boolean(anchorEl)} anchorEl={anchorEl} onClose={handleMenuClose}>
+          <Menu open={Boolean(anchorEl)} anchorEl={anchorEl} onClose={handleMenuClose} className="w-72">
+            <p className="px-3 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted">
+              {isChannel ? "Channel" : isGroup ? "Group" : "Chat"}
+            </p>
             <MenuItem icon={<Info size={17} />} onClick={() => onToggleUserInfo && onToggleUserInfo()}>
               {isGroup ? "Files and members" : "Contact info"}
             </MenuItem>
@@ -704,22 +708,92 @@ const ChatWindow = ({ onToggleUserInfo, onBack }) => {
                 {isChannel ? "Channel settings" : "Manage group"}
               </MenuItem>
             )}
-            {isGroup &&
-              NOTIFY_OPTIONS.map((opt) => (
-                <MenuItem
-                  key={opt.value}
-                  icon={<AtSign size={16} />}
-                  selected={activeConversation.notifyLevel === opt.value}
-                  onClick={() => dispatch(setNotifyLevel(activeConversation._id, opt.value))}
-                >
-                  {opt.label}
-                </MenuItem>
-              ))}
+
+            <MenuDivider />
+            <p className="px-3 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-wider text-muted">
+              Notifications &amp; Privacy
+            </p>
+            {isGroup && (
+              <div className="px-3 py-1.5">
+                <div className="mb-1.5 flex items-center justify-between text-xs">
+                  <span className="flex items-center gap-2 font-medium text-ink">
+                    <AtSign size={15} className="text-muted" /> Notify
+                  </span>
+                  <span className="text-[11px] font-medium text-accent">
+                    {activeConversation.notifyLevel === "mentions"
+                      ? "Mentions only"
+                      : activeConversation.notifyLevel === "off"
+                        ? "Nothing"
+                        : "Every message"}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1 rounded-xl bg-elevated p-1 text-[11px]">
+                  {[
+                    ["all", "All"],
+                    ["mentions", "Mentions"],
+                    ["off", "None"],
+                  ].map(([val, lbl]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => dispatch(setNotifyLevel(activeConversation._id, val))}
+                      className={cn(
+                        "rounded-lg py-1 font-medium transition",
+                        (activeConversation.notifyLevel || "all") === val
+                          ? "bg-accent text-on-accent shadow-sm"
+                          : "text-muted hover:text-ink",
+                      )}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {(!isGroup || isGroupAdmin) && (
+              <div className="px-3 py-1.5">
+                <div className="mb-1.5 flex items-center justify-between text-xs">
+                  <span className="flex items-center gap-2 font-medium text-ink">
+                    <Timer size={15} className="text-muted" /> Disappearing
+                  </span>
+                  <span className="text-[11px] text-muted">
+                    {DISAPPEARING_OPTIONS.find((o) => o.seconds === (activeConversation.disappearingDuration || 0))?.label || "Off"}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1 rounded-xl bg-elevated p-1 text-[11px]">
+                  {[
+                    [0, "Off"],
+                    [30, "30 sec"],
+                    [300, "5 min"],
+                    [3600, "1 hour"],
+                    [86400, "24 hrs"],
+                    [604800, "7 days"],
+                  ].map(([sec, lbl]) => (
+                    <button
+                      key={sec}
+                      type="button"
+                      onClick={() => dispatch(setDisappearingDuration(activeConversation._id, sec))}
+                      className={cn(
+                        "rounded-lg py-1 font-medium transition",
+                        (activeConversation.disappearingDuration || 0) === sec
+                          ? "bg-accent text-on-accent shadow-sm"
+                          : "text-muted hover:text-ink",
+                      )}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             <MenuItem
               icon={activeConversation.isMuted ? <Bell size={17} /> : <BellOff size={17} />}
               onClick={() => dispatch(muteConversation(activeConversation._id, !activeConversation.isMuted))}
             >
-              {activeConversation.isMuted ? "Unmute chat" : "Mute chat"}
+              <span className="flex flex-1 items-center justify-between">
+                <span>{activeConversation.isMuted ? "Unmute chat" : "Mute chat"}</span>
+                <span className="text-[11px] text-muted">{activeConversation.isMuted ? "On" : "Off"}</span>
+              </span>
             </MenuItem>
             <MenuItem icon={<Star size={17} />} onClick={() => setStarredOpen(true)}>
               Starred messages
@@ -727,24 +801,20 @@ const ChatWindow = ({ onToggleUserInfo, onBack }) => {
             <MenuItem icon={<Clock size={17} />} onClick={() => setScheduleState({ open: true, text: "" })}>
               Scheduled messages
             </MenuItem>
-            {(!isGroup || isGroupAdmin) && (
-              <>
-                <MenuDivider />
-                {DISAPPEARING_OPTIONS.map((opt) => (
-                  <MenuItem
-                    key={opt.seconds}
-                    icon={<Timer size={16} />}
-                    selected={(activeConversation.disappearingDuration || 0) === opt.seconds}
-                    onClick={() => dispatch(setDisappearingDuration(activeConversation._id, opt.seconds))}
-                  >
-                    Disappearing: {opt.label}
-                  </MenuItem>
-                ))}
-              </>
-            )}
+
             <MenuDivider />
+            <p className="px-3 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-wider text-muted">
+              Customization &amp; Data
+            </p>
             <MenuItem icon={<ImageIcon size={17} />} onClick={() => setWallpaperOpen(true)}>
-              Wallpaper
+              <span className="flex flex-1 items-center justify-between">
+                <span>Wallpaper</span>
+                {activeConversation.wallpaper && (
+                  <span className="rounded bg-elevated px-1.5 py-0.5 text-[10px] capitalize text-muted">
+                    {activeConversation.wallpaper}
+                  </span>
+                )}
+              </span>
             </MenuItem>
             <MenuItem
               icon={<Download size={17} />}
@@ -762,15 +832,17 @@ const ChatWindow = ({ onToggleUserInfo, onBack }) => {
             >
               Export chat (JSON)
             </MenuItem>
-            <MenuItem icon={<Trash2 size={17} />} onClick={handleClearChat}>
+
+            <MenuDivider />
+            <MenuItem icon={<Trash2 size={17} />} danger onClick={handleClearChat}>
               Clear chat
             </MenuItem>
             {!isGroup && (
               <>
-                <MenuItem icon={<Ban size={17} />} onClick={handleBlockToggle}>
+                <MenuItem icon={<Ban size={17} />} danger onClick={handleBlockToggle}>
                   {otherBlockedByMe ? "Unblock user" : "Block user"}
                 </MenuItem>
-                <MenuItem icon={<Flag size={17} />} onClick={() => setReportTarget({ user: other })}>
+                <MenuItem icon={<Flag size={17} />} danger onClick={() => setReportTarget({ user: other })}>
                   Report user
                 </MenuItem>
               </>

@@ -547,7 +547,7 @@ exports.removeFromGroup = async (req, res) => {
   await Conversation.updateOne(
     { _id: conversation._id },
     {
-      $pull: { members: userIdToRemove },
+      $pull: { members: userIdToRemove, guestMembers: userIdToRemove },
       $set: { admin: nextPrimaryAdmin || null, admins: remainingAdmins },
     },
   );
@@ -1214,7 +1214,7 @@ exports.previewInvite = async (req, res) => {
   if (!code) return res.status(400).json({ message: "Invalid invite code." });
 
   const conversation = await Conversation.findOne({ isGroupChat: true, inviteCode: code })
-    .select("name groupAvatar members isGroupChat inviteCode")
+    .select("name groupAvatar members isGroupChat isChannel workspace inviteCode")
     .populate("members", "username avatar firstName lastName");
   if (!conversation) return res.status(404).json({ message: "Invite link is invalid or revoked." });
 
@@ -1223,6 +1223,8 @@ exports.previewInvite = async (req, res) => {
     name: conversation.name,
     groupAvatar: conversation.groupAvatar,
     memberCount: conversation.members.length,
+    isChannel: Boolean(conversation.isChannel),
+    isGuestInvite: Boolean(conversation.workspace),
     isMember: isMember(conversation, req.user._id),
   });
 };
@@ -1239,10 +1241,10 @@ exports.joinByInvite = async (req, res) => {
     if (conversation.archivedAt) {
       return res.status(403).json({ message: "This channel is archived." });
     }
-    if (conversation.workspace && !(await loadWorkspaceRole(conversation.workspace, req.user._id))) {
-      return res.status(403).json({ message: "Join the workspace first." });
-    }
+    const isExternalGuest =
+      Boolean(conversation.workspace) && !(await loadWorkspaceRole(conversation.workspace, req.user._id));
     conversation.members.addToSet(req.user._id);
+    if (isExternalGuest) conversation.guestMembers.addToSet(req.user._id);
     await conversation.save();
     joinUsersToConversationRoom([req.user._id], conversation._id);
 

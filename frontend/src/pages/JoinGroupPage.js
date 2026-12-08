@@ -3,9 +3,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { useDispatch } from "react-redux";
 import { Users } from "lucide-react";
 import { toast } from "react-toastify";
-import api from "../api";
-import { CREATE_GROUP_SUCCESS } from "../redux/types";
-import { setActiveConversation } from "../redux/actions/chatActions";
+import { joinGroupByInvite, previewGroupInvite } from "../redux/actions/chatActions";
 import { Alert, Avatar, Button, Spinner } from "../components/ui";
 
 const JoinGroupPage = () => {
@@ -18,22 +16,20 @@ const JoinGroupPage = () => {
   const [joining, setJoining] = useState(false);
 
   useEffect(() => {
-    api
-      .get(`/conversations/invite/${encodeURIComponent(inviteCode)}`)
-      .then(({ data }) => setPreview(data))
-      .catch((err) => setError(err.response?.data?.message || "Invite link is invalid or expired."));
-  }, [inviteCode]);
+    dispatch(previewGroupInvite(inviteCode)).then(({ preview: data, error: err }) => {
+      if (data) setPreview(data);
+      else setError(err || "Invite link is invalid or expired.");
+    });
+  }, [dispatch, inviteCode]);
 
   const handleJoin = async () => {
     setJoining(true);
-    try {
-      const { data } = await api.post(`/conversations/invite/${encodeURIComponent(inviteCode)}/join`);
-      dispatch({ type: CREATE_GROUP_SUCCESS, payload: data });
-      dispatch(setActiveConversation(data));
+    const { conversation: data, error: err } = await dispatch(joinGroupByInvite(inviteCode));
+    if (data) {
       toast.success(`Joined "${data.name}"!`);
       navigate("/chat", { replace: true });
-    } catch (err) {
-      setError(err.response?.data?.message || "Could not join group.");
+    } else {
+      setError(err || "Could not join group.");
       setJoining(false);
     }
   };
@@ -60,9 +56,16 @@ const JoinGroupPage = () => {
             <h1 className="text-2xl font-bold text-ink">{preview.name}</h1>
             <p className="mb-6 mt-1 text-sm text-muted">
               {preview.memberCount} {preview.memberCount === 1 ? "member" : "members"}
+              {preview.isChannel && preview.isGuestInvite ? " · Single-channel guest invite" : ""}
             </p>
             <Button fullWidth size="lg" loading={joining} onClick={handleJoin}>
-              {preview.isMember ? "Open group chat" : "Join group"}
+              {preview.isMember
+                ? preview.isChannel
+                  ? "Open channel"
+                  : "Open group chat"
+                : preview.isChannel
+                  ? "Join channel as guest"
+                  : "Join group"}
             </Button>
           </>
         )}

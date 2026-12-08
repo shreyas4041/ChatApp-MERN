@@ -633,14 +633,20 @@ const MessageInput = React.forwardRef(({
               <Mic size={20} strokeWidth={1.8} />
             </IconButton>
           )}
-          <IconButton
-            label="Send message"
-            tone={hasContent ? "solid" : "ghost"}
+          <button
+            type="submit"
+            aria-label="Send message"
             disabled={disabled || !hasContent}
-            onClick={handleSubmit}
+            className={cn(
+              "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition",
+              hasContent && !disabled
+                ? "bg-accent text-on-accent shadow-sm hover:brightness-110"
+                : "text-faint",
+            )}
           >
-            <SendHorizontal size={19} strokeWidth={1.8} />
-          </IconButton>
+            <span className="hidden sm:inline">Send</span>
+            <SendHorizontal size={16} strokeWidth={1.8} />
+          </button>
         </form>
       )}
 

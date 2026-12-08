@@ -671,4 +671,46 @@ test("Full-stack API integration suite", async (t) => {
     assert.equal(sfu.data.mode, "mesh");
     assert.equal(sfu.data.maxParticipants, 6);
   });
+
+  await t.test("Single-channel guest access isolates channel from workspace", async () => {
+    const ws = await apiFetch("/workspaces", {
+      method: "POST",
+      token: aliceToken,
+      body: { name: "Acme Studio" },
+    });
+    assert.equal(ws.status, 201);
+
+    const ch = await apiFetch("/channels", {
+      method: "POST",
+      token: aliceToken,
+      body: { name: "partner-sync", workspaceId: ws.data._id, visibility: "private" },
+    });
+    assert.equal(ch.status, 201);
+
+    const inv = await apiFetch(`/conversations/group/${ch.data._id}/invite-link`, {
+      method: "POST",
+      token: aliceToken,
+    });
+    assert.equal(inv.status, 200);
+    assert.ok(inv.data.inviteCode);
+
+    const preview = await apiFetch(`/conversations/invite/${inv.data.inviteCode}`, {
+      token: bobToken,
+    });
+    assert.equal(preview.status, 200);
+    assert.equal(preview.data.isChannel, true);
+    assert.equal(preview.data.isGuestInvite, true);
+
+    const joined = await apiFetch(`/conversations/invite/${inv.data.inviteCode}/join`, {
+      method: "POST",
+      token: bobToken,
+    });
+    assert.equal(joined.status, 200);
+    assert.equal(joined.data.isGuest, true);
+    assert.ok(joined.data.guestMemberIds.includes(bobId));
+
+    const bobWs = await apiFetch("/workspaces", { token: bobToken });
+    assert.equal(bobWs.status, 200);
+    assert.ok(!bobWs.data.some((w) => w._id === ws.data._id));
+  });
 });

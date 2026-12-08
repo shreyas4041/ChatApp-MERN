@@ -874,3 +874,23 @@ export const saveMessageTranscript = (messageId, transcript) => () =>
     async () => (await api.put(`/messages/${messageId}/transcript`, { transcript })).data,
     "Could not save transcript.",
   );
+
+export const previewGroupInvite = (inviteCode) => async () => {
+  try {
+    const { data } = await api.get(`/conversations/invite/${encodeURIComponent(inviteCode)}`);
+    return { preview: data };
+  } catch (err) {
+    return { error: err.response?.data?.message || "Invite link is invalid or expired." };
+  }
+};
+
+export const joinGroupByInvite = (inviteCode) => async (dispatch) => {
+  try {
+    const { data } = await api.post(`/conversations/invite/${encodeURIComponent(inviteCode)}/join`);
+    dispatch({ type: CREATE_GROUP_SUCCESS, payload: data });
+    dispatch(setActiveConversation(data));
+    return { conversation: data };
+  } catch (err) {
+    return { error: err.response?.data?.message || "Could not join group." };
+  }
+};

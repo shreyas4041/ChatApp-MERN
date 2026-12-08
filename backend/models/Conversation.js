@@ -104,6 +104,13 @@ const conversationSchema = new mongoose.Schema(
     inviteCodeCreatedAt: {
       type: Date,
     },
+    // External users who joined a workspace channel via invite link without workspace membership.
+    guestMembers: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "User",
+      },
+    ],
     disappearingDuration: {
       // Seconds before new messages expire; 0 = off
       type: Number,

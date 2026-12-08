@@ -27,12 +27,12 @@ import { ChannelNotesTasks, ChannelNotificationsForm } from "./ChannelNotesTasks
 const fileUrl = (path) => `${API_URL?.replace("/api", "") || ""}${path}`;
 
 const SECTIONS = [
-  { key: "photos", icon: ImageIcon, one: "photo", many: "photos" },
-  { key: "videos", icon: Video, one: "video", many: "videos" },
-  { key: "files", icon: FileText, one: "file", many: "files" },
-  { key: "audio", icon: Music, one: "audio file", many: "audio files" },
-  { key: "links", icon: Link2, one: "shared link", many: "shared links" },
-  { key: "voice", icon: Mic, one: "voice message", many: "voice messages" },
+  { key: "photos", icon: ImageIcon, color: "text-sky-400", one: "photo", many: "photos" },
+  { key: "videos", icon: Video, color: "text-purple-400", one: "video", many: "videos" },
+  { key: "files", icon: FileText, color: "text-amber-400", one: "file", many: "files" },
+  { key: "audio", icon: Music, color: "text-emerald-400", one: "audio file", many: "audio files" },
+  { key: "links", icon: Link2, color: "text-orange-400", one: "shared link", many: "shared links" },
+  { key: "voice", icon: Mic, color: "text-rose-400", one: "voice message", many: "voice messages" },
 ];
 
 const ItemList = ({ sectionKey, items }) => {
@@ -87,8 +87,8 @@ const SharedFiles = ({ conversationId }) => {
 
   return (
     <div>
-      <h3 className="mb-2 text-sm font-semibold text-ink">Files</h3>
-      {SECTIONS.map(({ key, icon: Icon, one, many }) => {
+      <h3 className="mb-2 text-sm font-semibold text-ink">Files &amp; Media</h3>
+      {SECTIONS.map(({ key, icon: Icon, color, one, many }) => {
         const group = media?.[key] || { count: 0, items: [] };
         const expanded = open === key && group.count > 0;
         return (
@@ -100,7 +100,7 @@ const SharedFiles = ({ conversationId }) => {
               aria-expanded={expanded}
               className="flex w-full items-center gap-3 rounded-xl py-2 text-left text-[13px] text-ink transition hover:text-accent disabled:text-faint disabled:hover:text-faint"
             >
-              <Icon size={17} strokeWidth={1.9} />
+              <Icon size={17} strokeWidth={1.9} className={group.count > 0 ? color : "opacity-60"} />
               <span className="flex-1">
                 {group.count.toLocaleString()} {group.count === 1 ? one : many}
               </span>
@@ -114,15 +114,18 @@ const SharedFiles = ({ conversationId }) => {
   );
 };
 
-const Card = ({ title, onClose, children, className }) => (
+const Card = ({ title, right, onClose, children, className }) => (
   <section className={cn("flex min-h-0 flex-col bg-surface p-4 md:rounded-[22px]", className)}>
-    <div className="mb-3 flex shrink-0 items-center justify-between">
+    <div className="mb-3 flex shrink-0 items-center justify-between gap-2">
       <h2 className="truncate text-lg font-semibold text-ink">{title}</h2>
-      {onClose && (
-        <IconButton size="sm" label="Close" onClick={onClose}>
-          <X size={17} />
-        </IconButton>
-      )}
+      <div className="flex items-center gap-2">
+        {right}
+        {onClose && (
+          <IconButton size="sm" label="Close" onClick={onClose}>
+            <X size={17} />
+          </IconButton>
+        )}
+      </div>
     </div>
     <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto">{children}</div>
   </section>
@@ -251,7 +254,15 @@ const GroupInfoView = ({
         {tab === "notes" && <ChannelNotesTasks conversation={conversation} />}
         {tab === "alerts" && <ChannelNotificationsForm conversation={conversation} />}
       </Card>
-      <Card title={`${conversation.members.length} members`} className="flex-1 !bg-elevated">
+      <Card
+        title={`${conversation.members.length} members`}
+        right={
+          <span className="text-xs font-medium text-success">
+            {conversation.members.filter((m) => m.online).length} online
+          </span>
+        }
+        className="flex-1 !bg-elevated"
+      >
         {isAdmin && !conversation.archivedAt && (
           <Button
             fullWidth
@@ -275,6 +286,11 @@ const GroupInfoView = ({
               <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">
                 {member._id === currentUser?._id ? "You" : member.username}
               </span>
+              {(conversation.guestMemberIds || []).includes(member._id) && (
+                <span className="rounded bg-elevated px-1.5 py-0.5 text-[10px] font-semibold uppercase text-muted ring-1 ring-line">
+                  guest
+                </span>
+              )}
               {member._id === adminId && <span className="text-xs text-muted">admin</span>}
             </li>
           ))}
