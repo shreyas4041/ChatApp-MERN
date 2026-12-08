@@ -59,6 +59,8 @@ const useVoiceRecorder = (onDone) => {
   const audioCtxRef = useRef(null);
   const rafRef = useRef(null);
   const previewUrlRef = useRef(null);
+  const recognitionRef = useRef(null);
+  const transcriptRef = useRef("");
 
   useEffect(() => {
     if (!recording) return undefined;
@@ -97,6 +99,29 @@ const useVoiceRecorder = (onDone) => {
       const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
       const chunks = [];
       modeRef.current = "send";
+      transcriptRef.current = "";
+
+      // Optional live Web Speech API transcription during voice note recording.
+      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (SpeechRec) {
+        try {
+          const rec = new SpeechRec();
+          rec.continuous = true;
+          rec.interimResults = false;
+          rec.onresult = (ev) => {
+            const parts = [];
+            for (let i = 0; i < ev.results.length; i += 1) {
+              if (ev.results[i]?.[0]?.transcript) parts.push(ev.results[i][0].transcript.trim());
+            }
+            transcriptRef.current = parts.join(" ").trim();
+          };
+          rec.onerror = () => {};
+          rec.start();
+          recognitionRef.current = rec;
+        } catch {
+          recognitionRef.current = null;
+        }
+      }
 
       // Live microphone waveform sampling
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -131,19 +156,26 @@ const useVoiceRecorder = (onDone) => {
       recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
       recorder.onstop = () => {
         stopMeter();
+        try {
+          recognitionRef.current?.stop();
+        } catch {
+          /* ignore */
+        }
+        recognitionRef.current = null;
         stream.getTracks().forEach((t) => t.stop());
         const action = modeRef.current;
         if (action === "discard" || chunks.length === 0) return;
         const type = (recorder.mimeType || "audio/webm").split(";")[0];
         const extension = type.split("/")[1] || "webm";
         const file = new File(chunks, `voice-message-${Date.now()}.${extension}`, { type });
+        const transcript = transcriptRef.current;
         if (action === "preview") {
           if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
           const url = URL.createObjectURL(file);
           previewUrlRef.current = url;
-          setPreview({ file, url });
+          setPreview({ file, url, transcript });
         } else {
-          onDone(file);
+          onDone(file, transcript ? { transcript } : {});
         }
       };
 
@@ -174,9 +206,9 @@ const useVoiceRecorder = (onDone) => {
 
   const sendPreview = () => {
     if (!preview?.file) return;
-    const f = preview.file;
+    const { file: f, transcript } = preview;
     clearPreview();
-    onDone(f);
+    onDone(f, transcript ? { transcript } : {});
   };
 
   return {

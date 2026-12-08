@@ -1282,3 +1282,89 @@ exports.markUnread = async (req, res) => {
   emitToUsers([req.user._id], "conversationUpdated", updated);
   res.json(updated);
 };
+
+// PUT /api/conversations/:conversationId/notification-level  { notificationLevel, keywordAlerts }
+exports.updateNotificationLevel = (req, res) =>
+  updateUserPreference(req, res, () => {
+    const patch = {};
+    const { notificationLevel, keywordAlerts } = req.body || {};
+    if (notificationLevel !== undefined) {
+      if (!["all", "mentions", "muted"].includes(notificationLevel)) return null;
+      patch.notificationLevel = notificationLevel;
+      patch.notifyLevel = notificationLevel === "muted" ? "off" : notificationLevel;
+      patch.isMuted = notificationLevel === "muted";
+      if (!patch.isMuted) patch.mutedUntil = null;
+    }
+    if (keywordAlerts !== undefined) {
+      const list = Array.isArray(keywordAlerts)
+        ? keywordAlerts
+        : String(keywordAlerts).split(",");
+      patch.keywordAlerts = [
+        ...new Set(
+          list
+            .map((k) => String(k || "").trim().slice(0, 40))
+            .filter(Boolean),
+        ),
+      ].slice(0, 20);
+    }
+    return Object.keys(patch).length ? patch : null;
+  });
+
+// PUT /api/conversations/:conversationId/notes  { notes }
+exports.updateNotes = async (req, res) => {
+  const conversation = await getMemberConversation(req, res, req.params.conversationId);
+  if (!conversation) return;
+  const notes = typeof req.body?.notes === "string" ? req.body.notes.slice(0, 8000) : "";
+  conversation.notes = notes;
+  await conversation.save({ timestamps: false });
+  await emitConversationToMembers(conversation._id, "groupDetailsUpdated");
+  res.json(await loadConversationForUser(conversation._id, req.user._id));
+};
+
+// POST /api/conversations/:conversationId/tasks  { text }
+exports.addTask = async (req, res) => {
+  const conversation = await getMemberConversation(req, res, req.params.conversationId);
+  if (!conversation) return;
+  const text = typeof req.body?.text === "string" ? req.body.text.trim().slice(0, 300) : "";
+  if (!text) return res.status(400).json({ message: "Task text is required." });
+
+  conversation.tasks.push({
+    text,
+    done: false,
+    createdBy: req.user._id,
+    updatedAt: new Date(),
+  });
+  await conversation.save({ timestamps: false });
+  await emitConversationToMembers(conversation._id, "groupDetailsUpdated");
+  res.status(201).json(await loadConversationForUser(conversation._id, req.user._id));
+};
+
+// PUT /api/conversations/:conversationId/tasks/:taskId  { done, text }
+exports.updateTask = async (req, res) => {
+  const conversation = await getMemberConversation(req, res, req.params.conversationId);
+  if (!conversation) return;
+  const task = conversation.tasks.id(req.params.taskId);
+  if (!task) return res.status(404).json({ message: "Task not found." });
+
+  if (typeof req.body?.done === "boolean") task.done = req.body.done;
+  if (typeof req.body?.text === "string" && req.body.text.trim()) {
+    task.text = req.body.text.trim().slice(0, 300);
+  }
+  task.updatedAt = new Date();
+  await conversation.save({ timestamps: false });
+  await emitConversationToMembers(conversation._id, "groupDetailsUpdated");
+  res.json(await loadConversationForUser(conversation._id, req.user._id));
+};
+
+// DELETE /api/conversations/:conversationId/tasks/:taskId
+exports.deleteTask = async (req, res) => {
+  const conversation = await getMemberConversation(req, res, req.params.conversationId);
+  if (!conversation) return;
+  const task = conversation.tasks.id(req.params.taskId);
+  if (!task) return res.status(404).json({ message: "Task not found." });
+
+  task.deleteOne();
+  await conversation.save({ timestamps: false });
+  await emitConversationToMembers(conversation._id, "groupDetailsUpdated");
+  res.json(await loadConversationForUser(conversation._id, req.user._id));
+};

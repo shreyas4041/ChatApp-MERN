@@ -12,6 +12,8 @@ const DEFAULT_SETTINGS = {
   isArchived: false,
   isMuted: false,
   mutedUntil: null,
+  notificationLevel: "",
+  keywordAlerts: [],
   draft: "",
   draftReplyTo: null,
   isHidden: false,
@@ -32,8 +34,13 @@ const isGroupAdmin = (conversation, userId) => {
 };
 
 // Channels stay quiet unless you are mentioned; other chats notify every message.
-const effectiveNotifyLevel = (conversation, settings) =>
-  settings.notifyLevel || (conversation.isChannel ? "mentions" : "all");
+const effectiveNotifyLevel = (conversation, settings) => {
+  if (settings.notificationLevel === "muted") return "off";
+  if (settings.notificationLevel === "mentions" || settings.notificationLevel === "all") {
+    return settings.notificationLevel;
+  }
+  return settings.notifyLevel || (conversation.isChannel ? "mentions" : "all");
+};
 
 const isMutedNow = (settings) => {
   if (!settings?.isMuted) return false;
@@ -72,8 +79,18 @@ const setUserSetting = (conversation, userId, patch) => {
 const serializeForUser = (conversation, userId, extra = {}) => {
   const plain = conversation.toObject ? conversation.toObject() : { ...conversation };
   const settings = getUserSettings(conversation, userId);
-  const { isPinned, isArchived, isMuted, mutedUntil, draft, draftReplyTo, category, wallpaper } =
-    settings;
+  const {
+    isPinned,
+    isArchived,
+    isMuted,
+    mutedUntil,
+    notificationLevel,
+    keywordAlerts,
+    draft,
+    draftReplyTo,
+    category,
+    wallpaper,
+  } = settings;
   delete plain.userSettings;
 
   if (Array.isArray(plain.members)) {
@@ -98,6 +115,9 @@ const serializeForUser = (conversation, userId, extra = {}) => {
     category,
     wallpaper: wallpaper || "",
     notifyLevel: effectiveNotifyLevel(conversation, settings),
+    notificationLevel:
+      notificationLevel || (isMuted ? "muted" : conversation.isChannel ? "mentions" : "all"),
+    keywordAlerts: Array.isArray(keywordAlerts) ? keywordAlerts : [],
     markedUnreadFrom: settings.markedUnreadFrom || null,
     ...extra,
   };
@@ -117,6 +137,7 @@ const populateConversation = (query) =>
       populate: { path: "sender", select: SENDER_FIELDS },
     })
     .populate("pinnedMessages.pinnedBy", SENDER_FIELDS)
+    .populate("tasks.createdBy", SENDER_FIELDS)
     .populate({
       path: "userSettings.draftReplyTo",
       select: "content type fileName sender",

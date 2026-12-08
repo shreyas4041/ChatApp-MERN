@@ -200,7 +200,7 @@ exports.listWebhooks = async (req, res) => {
   const channel = await findManagedChannel(req);
   res.json(
     await Webhook.find({ conversation: channel._id })
-      .select("name createdAt lastUsedAt createdBy")
+      .select("name direction targetUrl events createdAt lastUsedAt createdBy")
       .populate("createdBy", "username")
       .sort({ createdAt: -1 }),
   );
@@ -213,15 +213,51 @@ exports.createWebhook = async (req, res) => {
   if ((await Webhook.countDocuments({ conversation: channel._id })) >= MAX_WEBHOOKS) {
     throw new HttpError(400, `A channel can have at most ${MAX_WEBHOOKS} webhooks.`);
   }
+
+  const direction = req.body?.direction === "outgoing" ? "outgoing" : "incoming";
+  if (direction === "outgoing") {
+    const rawUrl = typeof req.body?.targetUrl === "string" ? req.body.targetUrl.trim() : "";
+    let parsed;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      throw new HttpError(400, "Provide a valid http(s) target URL for outgoing webhook.");
+    }
+    if (!["http:", "https:"].includes(parsed.protocol)) {
+      throw new HttpError(400, "Webhook target URL must use http or https.");
+    }
+    const secret =
+      typeof req.body?.secret === "string" && req.body.secret.trim()
+        ? req.body.secret.trim().slice(0, 128)
+        : crypto.randomBytes(20).toString("hex");
+    const hook = await Webhook.create({
+      conversation: channel._id,
+      name,
+      direction: "outgoing",
+      targetUrl: parsed.toString(),
+      secret,
+      events: ["message.created"],
+      createdBy: req.user._id,
+    });
+    return res.status(201).json({
+      _id: hook._id,
+      name: hook.name,
+      direction: "outgoing",
+      targetUrl: hook.targetUrl,
+      secret,
+    });
+  }
+
   const token = crypto.randomBytes(24).toString("base64url");
   const hook = await Webhook.create({
     conversation: channel._id,
     name,
+    direction: "incoming",
     tokenHash: hashToken(token),
     createdBy: req.user._id,
   });
   // The token is returned only here.
-  res.status(201).json({ _id: hook._id, name: hook.name, path: `/hooks/${token}` });
+  res.status(201).json({ _id: hook._id, name: hook.name, direction: "incoming", path: `/hooks/${token}` });
 };
 
 exports.deleteWebhook = async (req, res) => {

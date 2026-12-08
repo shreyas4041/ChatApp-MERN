@@ -42,6 +42,7 @@ const startWorkers = async () => {
       connection: workerConnection,
       prefix: config.redis.keyPrefix,
       concurrency: concurrency[queueName],
+      skipVersionCheck: true,
     });
     worker.on("failed", (job, err) =>
       console.error(

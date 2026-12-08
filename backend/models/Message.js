@@ -39,6 +39,12 @@ const messageSchema = new mongoose.Schema(
     fileName: String,
     fileSize: Number,
     mimeType: String,
+    transcript: {
+      type: String,
+      trim: true,
+      maxlength: 20000,
+      default: "",
+    },
     replyTo: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Message",

@@ -341,6 +341,7 @@ export const uploadFileAction = (file, conversationId, extra = {}) => async (dis
         fileName: res.data.fileName,
         fileSize: res.data.fileSize,
         mimeType: res.data.mimeType,
+        ...(extra.transcript && { transcript: extra.transcript }),
       }),
     );
   } catch (err) {
@@ -831,3 +832,45 @@ export const exportChat = (conversationId, format, name) => async () => {
   );
   if (blob) saveBlob(blob, `${name.replace(/[^\p{L}\p{N}_-]+/gu, "_") || "chat"}.${format}`);
 };
+
+export const updateConversationNotes = (conversationId, notes) =>
+  applyConversation(
+    () => api.put(`/conversations/${conversationId}/notes`, { notes }),
+    "Could not save notes",
+  );
+
+export const addConversationTask = (conversationId, text) =>
+  applyConversation(
+    () => api.post(`/conversations/${conversationId}/tasks`, { text }),
+    "Could not add task",
+  );
+
+export const updateConversationTask = (conversationId, taskId, patch) =>
+  applyConversation(
+    () => api.put(`/conversations/${conversationId}/tasks/${taskId}`, patch),
+    "Could not update task",
+  );
+
+export const deleteConversationTask = (conversationId, taskId) =>
+  applyConversation(
+    () => api.delete(`/conversations/${conversationId}/tasks/${taskId}`),
+    "Could not delete task",
+  );
+
+export const updateNotificationLevel = (conversationId, payload) =>
+  applyConversation(
+    () => api.put(`/conversations/${conversationId}/notification-level`, payload),
+    "Could not update notifications",
+  );
+
+export const translateMessageAction = (messageId, targetLang = "en") => () =>
+  attempt(
+    async () => (await api.post(`/messages/${messageId}/translate`, { targetLang })).data,
+    "Could not translate message.",
+  );
+
+export const saveMessageTranscript = (messageId, transcript) => () =>
+  attempt(
+    async () => (await api.put(`/messages/${messageId}/transcript`, { transcript })).data,
+    "Could not save transcript.",
+  );

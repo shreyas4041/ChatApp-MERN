@@ -15,6 +15,8 @@ const rooms = require("../socket/meetingRooms");
 const { endUserCallForEscalation } = require("../socket/callHandlers");
 const { SENDER_FIELDS, idOf, isMember } = require("../utils/conversationService");
 const { isValidObjectId, isNonEmptyString } = require("../utils/validation");
+const { buildMeetingIcs } = require("../utils/ics");
+const { createSfuSession } = require("../services/sfuService");
 
 const MAX_INVITEES = 20;
 const LETTERS = "abcdefghijkmnopqrstuvwxyz"; // no "l": easy to misread
@@ -440,4 +442,42 @@ exports.getAttendance = async (req, res) => {
   }
 
   res.json({ code, title: meeting.title, people: [...people.values()] });
+};
+
+// GET /api/meetings/:code/ics
+exports.getMeetingIcs = async (req, res) => {
+  const code = String(req.params.code || "").trim().toLowerCase();
+  const meeting = await Meeting.findOne({ code }).populate("host", "username email firstName lastName");
+  if (!meeting) return res.status(404).json({ message: "Meeting not found" });
+
+  const myId = idOf(req.user._id);
+  const allowed =
+    idOf(meeting.host) === myId ||
+    (meeting.invitees || []).some((u) => idOf(u) === myId);
+  if (!allowed && meeting.conversation) {
+    const conv = await Conversation.findById(meeting.conversation).select("members");
+    if (!conv || !isMember(conv, req.user._id)) {
+      return res.status(403).json({ message: "Not authorized for this meeting" });
+    }
+  } else if (!allowed) {
+    return res.status(403).json({ message: "Not authorized for this meeting" });
+  }
+
+  const origin = process.env.FRONTEND_URL || `${req.protocol}://${req.get("host")}`;
+  const joinUrl = `${origin.replace(/\/+$/, "")}/meet/${meeting.code}`;
+  const ics = buildMeetingIcs(meeting, joinUrl);
+  res.setHeader("Content-Type", "text/calendar; charset=utf-8");
+  res.setHeader("Content-Disposition", `attachment; filename="vynora-${meeting.code}.ics"`);
+  res.send(ics);
+};
+
+// GET /api/meetings/:code/sfu-token
+exports.getSfuToken = async (req, res) => {
+  const code = String(req.params.code || "").trim().toLowerCase();
+  const meeting = await Meeting.findOne({ code });
+  if (!meeting || meeting.status === "ended") {
+    return res.status(404).json({ message: "Meeting not found or ended" });
+  }
+  const session = createSfuSession(code, req.user);
+  res.json(session);
 };

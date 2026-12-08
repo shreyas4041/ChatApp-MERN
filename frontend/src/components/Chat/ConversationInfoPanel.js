@@ -22,6 +22,7 @@ import { Avatar, Button, IconButton, cn } from "../ui";
 import ReportUserModal from "../Safety/ReportUserModal";
 import GroupDetails from "./GroupDetails";
 import AddMemberModal from "./AddMemberModal";
+import { ChannelNotesTasks, ChannelNotificationsForm } from "./ChannelNotesTasks";
 
 const fileUrl = (path) => `${API_URL?.replace("/api", "") || ""}${path}`;
 
@@ -138,42 +139,15 @@ const ConversationInfoPanel = ({ conversation, currentUser, onClose, onBlockUser
     const adminId = conversation.admin?._id || conversation.admin;
     const isAdmin = adminId === currentUser?._id || (conversation.adminIds || []).includes(currentUser?._id);
     return (
-      <div className="flex h-full min-h-0 flex-col gap-1.5">
-        <Card title={conversation.isChannel ? "Channel Info" : "Group Info"} onClose={onClose} className="max-h-[56%]">
-          <GroupDetails conversation={conversation} canEdit={false} />
-          <SharedFiles conversationId={conversation._id} />
-        </Card>
-        <Card title={`${conversation.members.length} members`} className="flex-1 !bg-elevated">
-          {isAdmin && !conversation.archivedAt && (
-            <Button
-              fullWidth
-              size="sm"
-              startIcon={<UserPlus size={15} />}
-              onClick={() => setAddOpen(true)}
-              className="mb-2"
-            >
-              Add people
-            </Button>
-          )}
-          <ul className="flex flex-col gap-1">
-            {conversation.members.map((member) => (
-              <li key={member._id} className="flex items-center gap-3 rounded-xl py-1.5">
-                <Avatar
-                  src={member.avatar}
-                  name={member.username}
-                  size={36}
-                  presence={member.online ? "online" : "offline"}
-                />
-                <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">
-                  {member._id === currentUser?._id ? "You" : member.username}
-                </span>
-                {member._id === adminId && <span className="text-xs text-muted">admin</span>}
-              </li>
-            ))}
-          </ul>
-        </Card>
-        <AddMemberModal open={addOpen} onClose={() => setAddOpen(false)} conversation={conversation} />
-      </div>
+      <GroupInfoView
+        conversation={conversation}
+        currentUser={currentUser}
+        isAdmin={isAdmin}
+        adminId={adminId}
+        addOpen={addOpen}
+        setAddOpen={setAddOpen}
+        onClose={onClose}
+      />
     );
   }
 
@@ -232,6 +206,81 @@ const ConversationInfoPanel = ({ conversation, currentUser, onClose, onBlockUser
         reportedUser={other}
         conversationId={conversation._id}
       />
+    </div>
+  );
+};
+
+const GroupInfoView = ({
+  conversation,
+  currentUser,
+  isAdmin,
+  adminId,
+  addOpen,
+  setAddOpen,
+  onClose,
+}) => {
+  const [tab, setTab] = useState("overview");
+  return (
+    <div className="flex h-full min-h-0 flex-col gap-1.5">
+      <Card title={conversation.isChannel ? "Channel Info" : "Group Info"} onClose={onClose} className="max-h-[60%]">
+        <div className="mb-3 flex gap-1 rounded-xl bg-elevated p-1 text-xs">
+          {[
+            ["overview", "Overview"],
+            ["notes", "Notes & Tasks"],
+            ["alerts", "Alerts"],
+          ].map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setTab(key)}
+              className={cn(
+                "flex-1 rounded-lg px-2 py-1.5 font-medium transition",
+                tab === key ? "bg-surface text-ink shadow-sm" : "text-muted hover:text-ink",
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {tab === "overview" && (
+          <>
+            <GroupDetails conversation={conversation} canEdit={false} />
+            <SharedFiles conversationId={conversation._id} />
+          </>
+        )}
+        {tab === "notes" && <ChannelNotesTasks conversation={conversation} />}
+        {tab === "alerts" && <ChannelNotificationsForm conversation={conversation} />}
+      </Card>
+      <Card title={`${conversation.members.length} members`} className="flex-1 !bg-elevated">
+        {isAdmin && !conversation.archivedAt && (
+          <Button
+            fullWidth
+            size="sm"
+            startIcon={<UserPlus size={15} />}
+            onClick={() => setAddOpen(true)}
+            className="mb-2"
+          >
+            Add people
+          </Button>
+        )}
+        <ul className="flex flex-col gap-1">
+          {conversation.members.map((member) => (
+            <li key={member._id} className="flex items-center gap-3 rounded-xl py-1.5">
+              <Avatar
+                src={member.avatar}
+                name={member.username}
+                size={36}
+                presence={member.online ? "online" : "offline"}
+              />
+              <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">
+                {member._id === currentUser?._id ? "You" : member.username}
+              </span>
+              {member._id === adminId && <span className="text-xs text-muted">admin</span>}
+            </li>
+          ))}
+        </ul>
+      </Card>
+      <AddMemberModal open={addOpen} onClose={() => setAddOpen(false)} conversation={conversation} />
     </div>
   );
 };

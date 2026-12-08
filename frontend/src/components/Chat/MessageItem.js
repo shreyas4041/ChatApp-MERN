@@ -16,6 +16,7 @@ import {
   Flag,
   Forward,
   Info,
+  Languages,
   MapPin,
   MoreHorizontal,
   Pencil,
@@ -35,7 +36,9 @@ import {
   deleteMessage,
   forwardMessagesAction,
   removeReaction,
+  saveMessageTranscript,
   toggleStarMessage,
+  translateMessageAction,
   updateMessage,
   votePollAction,
 } from "../../redux/actions/chatActions";
@@ -126,6 +129,15 @@ const MessageItem = ({
   const [isEditing, setIsEditing] = useState(false);
   const [editContent, setEditContent] = useState(message.content || "");
   const [lazyPreview, setLazyPreview] = useState(message.linkPreview || null);
+  const [translated, setTranslated] = useState(null);
+  const [translating, setTranslating] = useState(false);
+
+  const handleTranslate = async (targetLang = "en") => {
+    setTranslating(true);
+    const data = await dispatch(translateMessageAction(message._id, targetLang));
+    if (data) setTranslated(data);
+    setTranslating(false);
+  };
 
   useEffect(() => {
     setLazyPreview(message.linkPreview || null);
@@ -392,7 +404,16 @@ const MessageItem = ({
 
       case "audio":
         if (!fileUrl) return <p className="text-sm opacity-70">[Audio not available]</p>;
-        return <VoicePlayer src={fileUrl} seed={message._id} own={isOwnMessage} />;
+        return (
+          <VoicePlayer
+            src={fileUrl}
+            seed={message._id}
+            own={isOwnMessage}
+            messageId={message._id}
+            transcript={message.transcript}
+            onSaveTranscript={(text) => dispatch(saveMessageTranscript(message._id, text))}
+          />
+        );
 
       case "file": {
         if (!fileUrl) return <p className="text-sm opacity-70">[File not available]</p>;
@@ -448,6 +469,39 @@ const MessageItem = ({
               })}
             </p>
             {lazyPreview && <LinkPreviewCard preview={lazyPreview} isOwnMessage={isOwnMessage} />}
+            {translated && (
+              <div
+                className={cn(
+                  "mt-2 rounded-xl border px-2.5 py-2 text-xs",
+                  isOwnMessage ? "border-white/20 bg-black/20 text-white" : "border-line bg-surface text-ink",
+                )}
+              >
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <select
+                    aria-label="Translation language"
+                    value={translated.targetLang || "en"}
+                    disabled={translating}
+                    onChange={(e) => handleTranslate(e.target.value)}
+                    className="rounded bg-transparent text-[11px] font-semibold uppercase opacity-80 outline-none"
+                  >
+                    <option value="en" className="text-black">EN</option>
+                    <option value="hi" className="text-black">HI</option>
+                    <option value="gu" className="text-black">GU</option>
+                    <option value="es" className="text-black">ES</option>
+                    <option value="fr" className="text-black">FR</option>
+                  </select>
+                  <button
+                    type="button"
+                    aria-label="Close translation"
+                    onClick={() => setTranslated(null)}
+                    className="opacity-70 hover:opacity-100"
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+                <p className="whitespace-pre-wrap break-words">{translated.translatedText}</p>
+              </div>
+            )}
           </div>
         );
     }
@@ -724,6 +778,11 @@ const MessageItem = ({
         <MenuItem icon={<Star size={17} />} onClick={() => dispatch(toggleStarMessage(message._id))}>
           {isStarred ? "Unstar" : "Star message"}
         </MenuItem>
+        {(!message.type || message.type === "text") && message.content && (
+          <MenuItem icon={<Languages size={17} />} onClick={() => handleTranslate("en")}>
+            {translating ? "Translating…" : "Translate"}
+          </MenuItem>
+        )}
         {!inThread && (!isGroup || isAdmin) && (
           <MenuItem icon={<Pin size={17} />} onClick={() => onTogglePin?.(message._id)}>
             {isPinned ? "Unpin" : "Pin in chat"}

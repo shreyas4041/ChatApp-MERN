@@ -12,6 +12,7 @@ import {
   Pause,
   Phone,
   PhoneOff,
+  PictureInPicture2,
   Play,
   ScreenShare,
   SlidersHorizontal,
@@ -309,7 +310,11 @@ const CallModal = () => {
       </div>
 
       {remoteVideoVisible ? (
-        <MediaTag stream={remoteStream} muted className="absolute inset-0 h-full w-full bg-black object-contain" />
+        <MediaTag
+          stream={remoteStream}
+          muted
+          className="call-remote-video absolute inset-0 h-full w-full bg-black object-contain"
+        />
       ) : (
         <>
           <div
@@ -517,6 +522,22 @@ const CallModal = () => {
             >
               {media.sharingScreen ? <MonitorOff size={24} /> : <Monitor size={24} />}
             </ControlButton>
+            {remoteVideoVisible && typeof document !== "undefined" && document.pictureInPictureEnabled && (
+              <ControlButton
+                label="PiP"
+                onClick={() => {
+                  const vid = document.querySelector(".call-remote-video");
+                  if (!vid) return;
+                  if (document.pictureInPictureElement) {
+                    document.exitPictureInPicture().catch(() => {});
+                  } else {
+                    vid.requestPictureInPicture?.().catch(() => {});
+                  }
+                }}
+              >
+                <PictureInPicture2 size={22} />
+              </ControlButton>
+            )}
             <ControlButton
               label={engine.blurEnabled ? "Blur off" : "Blur bg"}
               onClick={engine.toggleBackgroundBlur}

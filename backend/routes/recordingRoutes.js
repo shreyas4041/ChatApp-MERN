@@ -12,6 +12,7 @@ const {
   uploadRecording,
   deleteRecording,
   emailRecording,
+  saveRecordingTranscript,
 } = wrapController(recordingController);
 
 const recordingsDir = path.join(__dirname, "../uploads/recordings");
@@ -42,5 +43,6 @@ router.get("/", protect, listRecordings);
 router.post("/", protect, uploadLimiter, upload.single("recording"), uploadRecording);
 router.delete("/:id", protect, messageMutationLimiter, deleteRecording);
 router.post("/:id/email", protect, messageMutationLimiter, emailRecording);
+router.put("/:id/transcript", protect, messageMutationLimiter, saveRecordingTranscript);
 
 module.exports = router;

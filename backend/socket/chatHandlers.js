@@ -110,6 +110,9 @@ const registerChatHandlers = (_io, socket) => {
         fileName: typeof data.fileName === "string" ? data.fileName.slice(0, 255) : undefined,
         fileSize: Number.isFinite(data.fileSize) ? data.fileSize : undefined,
         mimeType: typeof data.mimeType === "string" ? data.mimeType.slice(0, 100) : undefined,
+        ...(typeof data.transcript === "string" && data.transcript.trim()
+          ? { transcript: data.transcript.trim().slice(0, 5000) }
+          : {}),
       },
     };
   };

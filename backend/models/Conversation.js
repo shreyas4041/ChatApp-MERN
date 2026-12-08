@@ -13,6 +13,12 @@ const userSettingsSchema = new mongoose.Schema(
     isArchived: { type: Boolean, default: false },
     isMuted: { type: Boolean, default: false },
     mutedUntil: { type: Date, default: null },
+    notificationLevel: {
+      type: String,
+      enum: ["all", "mentions", "muted"],
+      default: "all",
+    },
+    keywordAlerts: [{ type: String, trim: true, maxlength: 40 }],
     draft: { type: String, maxlength: 5000, default: "" },
     draftReplyTo: {
       type: mongoose.Schema.Types.ObjectId,
@@ -127,6 +133,20 @@ const conversationSchema = new mongoose.Schema(
     groupAvatar: {
       type: String, // URL or path to group avatar
     },
+    notes: {
+      type: String,
+      trim: true,
+      maxlength: 8000,
+      default: "",
+    },
+    tasks: [
+      {
+        text: { type: String, required: true, trim: true, maxlength: 240 },
+        done: { type: Boolean, default: false },
+        createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+        updatedAt: { type: Date, default: Date.now },
+      },
+    ],
     userSettings: [userSettingsSchema],
   },
   { timestamps: true },

@@ -1,6 +1,8 @@
+const crypto = require("crypto");
 const Conversation = require("../models/Conversation");
 const Message = require("../models/Message");
 const User = require("../models/User");
+const Webhook = require("../models/Webhook");
 const { emitToUsers } = require("../socketSetup");
 const { notifyMany } = require("./notificationService");
 const { fetchLinkPreview } = require("./linkPreviewService");
@@ -114,8 +116,82 @@ const refreshThread = async (rootId) => {
   return { replyCount, lastReplyAt: last?.timestamp || null };
 };
 
+const matchesKeywordAlert = (keywords, text) => {
+  if (!Array.isArray(keywords) || !keywords.length || !text) return null;
+  const lower = String(text).toLowerCase();
+  return keywords.find((kw) => kw && lower.includes(String(kw).trim().toLowerCase())) || null;
+};
+
+// Fire-and-forget signed HTTP POST to any active outgoing webhooks on the channel.
+const dispatchOutgoingWebhooks = async (conversation, populated) => {
+  if (!conversation?.isChannel || populated?.botName) return;
+  try {
+    const hooks = await Webhook.find({
+      conversation: conversation._id,
+      direction: "outgoing",
+      isActive: true,
+    }).select("+secret");
+    if (!hooks.length) return;
+
+    const payload = JSON.stringify({
+      event: "message.created",
+      conversationId: String(conversation._id),
+      channelName: conversation.name || "",
+      message: {
+        _id: String(populated._id),
+        content: populated.content || "",
+        type: populated.type || "text",
+        sender: populated.sender
+          ? { _id: String(populated.sender._id), username: populated.sender.username }
+          : null,
+        timestamp: populated.timestamp,
+      },
+    });
+
+    await Promise.allSettled(
+      hooks.map(async (hook) => {
+        if (!hook.targetUrl) return;
+        if (Array.isArray(hook.events) && hook.events.length && !hook.events.includes("message.created")) {
+          return;
+        }
+        const sig = crypto
+          .createHmac("sha256", hook.secret || "")
+          .update(payload)
+          .digest("hex");
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 4000);
+        try {
+          await fetch(hook.targetUrl, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Vynora-Event": "message.created",
+              "X-Vynora-Signature": `sha256=${sig}`,
+            },
+            body: payload,
+            signal: controller.signal,
+          });
+          await Webhook.updateOne({ _id: hook._id }, { $set: { lastTriggeredAt: new Date() } });
+        } finally {
+          clearTimeout(timer);
+        }
+      }),
+    );
+  } catch {
+    // Outgoing webhook delivery never blocks message delivery.
+  }
+};
+
 // Who hears about a new message, and as what.
-const buildNotifications = ({ conversation, senderId, senderName, mentions, followers, snippet }) => {
+const buildNotifications = ({
+  conversation,
+  senderId,
+  senderName,
+  mentions,
+  followers,
+  snippet,
+  rawContent,
+}) => {
   const mentioned = new Set(mentions.map(idOf));
   const following = followers && new Set(followers.map(idOf));
   const where = conversation.isChannel
@@ -129,9 +205,10 @@ const buildNotifications = ({ conversation, senderId, senderName, mentions, foll
       const settings = getUserSettings(conversation, memberId);
       const level = effectiveNotifyLevel(conversation, settings);
       const isMentioned = mentioned.has(memberId);
+      const matchedKeyword = matchesKeywordAlert(settings.keywordAlerts, rawContent || snippet);
       if (level === "off") return null;
-      // Muted chats and "mentions only" suppress everything but mentions.
-      if (!isMentioned) {
+      // Muted chats and "mentions only" suppress everything but mentions and keyword alerts.
+      if (!isMentioned && !matchedKeyword) {
         if (settings.isMuted) return null;
         if (following ? !following.has(memberId) : level !== "all") return null;
       }
@@ -140,6 +217,10 @@ const buildNotifications = ({ conversation, senderId, senderName, mentions, foll
       if (following) {
         type = "threadReply";
         content = `${senderName} replied in a thread in ${where}: ${snippet}`;
+      }
+      if (matchedKeyword) {
+        type = "mention";
+        content = `${senderName} matched keyword "${matchedKeyword}" in ${where}: ${snippet}`;
       }
       if (isMentioned) {
         type = "mention";
@@ -295,8 +376,17 @@ const createAndBroadcastMessage = async ({ senderId, conversationId, fields }) =
   }
 
   await notifyMany(
-    buildNotifications({ conversation, senderId, senderName, mentions, snippet }),
+    buildNotifications({
+      conversation,
+      senderId,
+      senderName,
+      mentions,
+      snippet,
+      rawContent: populated.content,
+    }),
   );
+
+  void dispatchOutgoingWebhooks(conversation, populated);
 
   return populated;
 };

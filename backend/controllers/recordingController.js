@@ -86,3 +86,17 @@ exports.emailRecording = async (req, res) => {
     link,
   });
 };
+
+exports.saveRecordingTranscript = async (req, res) => {
+  const { id } = req.params;
+  if (!isValidObjectId(id)) return res.status(400).json({ message: "Invalid recording ID" });
+  const transcript = typeof req.body?.transcript === "string" ? req.body.transcript.trim().slice(0, 20000) : "";
+
+  const updated = await Recording.findOneAndUpdate(
+    { _id: id, owner: req.user._id },
+    { $set: { transcript } },
+    { new: true },
+  );
+  if (!updated) return res.status(404).json({ message: "Recording not found" });
+  res.json(updated);
+};

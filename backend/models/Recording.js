@@ -39,6 +39,12 @@ const recordingSchema = new mongoose.Schema(
       type: String,
       default: "video/webm",
     },
+    transcript: {
+      type: String,
+      trim: true,
+      maxlength: 20000,
+      default: "",
+    },
     participants: [
       {
         type: String,

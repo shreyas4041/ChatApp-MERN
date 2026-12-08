@@ -25,6 +25,8 @@ const {
   createReminder,
   listReminders,
   cancelReminder,
+  translateMessage,
+  saveMessageTranscript,
 } = wrapController(messageController);
 const router = express.Router();
 
@@ -51,5 +53,7 @@ router.delete("/:messageId/reaction", protect, messageMutationLimiter, removeRea
 router.post("/:messageId/star", protect, messageMutationLimiter, toggleStarMessage);
 router.post("/:messageId/poll/vote", protect, messageMutationLimiter, votePoll);
 router.post("/:messageId/poll/close", protect, messageMutationLimiter, closePoll);
+router.post("/:messageId/translate", protect, messageMutationLimiter, translateMessage);
+router.put("/:messageId/transcript", protect, messageMutationLimiter, saveMessageTranscript);
 
 module.exports = router;

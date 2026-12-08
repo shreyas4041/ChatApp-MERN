@@ -100,7 +100,11 @@ export const archiveChannel = (id, archived) =>
 
 export const listWebhooks = (id) => () =>
   attempt(async () => (await api.get(`/channels/${id}/webhooks`)).data);
-export const createWebhook = (id, name) => () =>
-  attempt(async () => (await api.post(`/channels/${id}/webhooks`, { name })).data);
+export const createWebhook = (id, nameOrPayload) => () =>
+  attempt(async () => {
+    const body =
+      typeof nameOrPayload === "string" ? { name: nameOrPayload } : nameOrPayload;
+    return (await api.post(`/channels/${id}/webhooks`, body)).data;
+  });
 export const deleteWebhook = (id, hookId) => () =>
   attempt(async () => (await api.delete(`/channels/${id}/webhooks/${hookId}`)).data);

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Pause, Play } from "lucide-react";
+import { FileText, Pause, Play } from "lucide-react";
 import { cn } from "../ui";
 
 const BARS = 32;
@@ -20,14 +20,31 @@ const barsFor = (seed = "") => {
   });
 };
 
-// Play button + waveform + playback speed (1x / 1.5x / 2x); click waveform to seek.
-const VoicePlayer = ({ src, seed, own }) => {
+// Play button + waveform + playback speed (1x / 1.5x / 2x) + collapsible transcript.
+const VoicePlayer = ({
+  src,
+  seed,
+  own,
+  messageId,
+  transcript: initialTranscript = "",
+  onSaveTranscript,
+}) => {
   const audioRef = useRef(null);
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [speedIdx, setSpeedIdx] = useState(0);
+  const [transcript, setTranscript] = useState(initialTranscript || "");
+  const [showTranscript, setShowTranscript] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(initialTranscript || "");
+  const [saving, setSaving] = useState(false);
   const bars = useMemo(() => barsFor(seed), [seed]);
+
+  useEffect(() => {
+    setTranscript(initialTranscript || "");
+    setDraft(initialTranscript || "");
+  }, [initialTranscript]);
 
   const speed = SPEEDS[speedIdx];
 
@@ -58,8 +75,20 @@ const VoicePlayer = ({ src, seed, own }) => {
 
   const cycleSpeed = () => setSpeedIdx((i) => (i + 1) % SPEEDS.length);
 
+  const saveTranscript = async () => {
+    if (!messageId || !onSaveTranscript) return;
+    setSaving(true);
+    const data = await onSaveTranscript(draft);
+    if (data) {
+      setTranscript(data.transcript || "");
+      setEditing(false);
+    }
+    setSaving(false);
+  };
+
   return (
-    <div className="flex w-[min(290px,68vw)] items-center gap-2">
+    <div className="w-[min(290px,68vw)]">
+      <div className="flex items-center gap-2">
       <audio
         ref={audioRef}
         src={src}
@@ -119,6 +148,73 @@ const VoicePlayer = ({ src, seed, own }) => {
       >
         {speed}x
       </button>
+      </div>
+      {messageId && (
+        <div className="mt-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              setShowTranscript((v) => !v);
+              if (!transcript) setEditing(true);
+            }}
+            className={cn(
+              "inline-flex items-center gap-1 text-[11px] font-medium opacity-80 hover:opacity-100",
+              own ? "text-white" : "text-accent",
+            )}
+          >
+            <FileText size={12} />
+            {showTranscript ? "Hide transcript" : transcript ? "Transcript" : "Add transcript"}
+          </button>
+          {showTranscript && (
+            <div
+              className={cn(
+                "mt-1 rounded-xl px-2.5 py-1.5 text-xs",
+                own ? "bg-black/20 text-white" : "bg-surface text-ink",
+              )}
+            >
+              {editing ? (
+                <div className="space-y-1.5">
+                  <textarea
+                    rows={2}
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    placeholder="Type or paste transcript..."
+                    className="w-full rounded-lg border border-line bg-canvas px-2 py-1 text-xs text-ink"
+                  />
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={saveTranscript}
+                      className="rounded-md bg-accent px-2 py-0.5 text-[11px] font-semibold text-white"
+                    >
+                      {saving ? "Saving..." : "Save"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditing(false)}
+                      className="rounded-md px-2 py-0.5 text-[11px] opacity-80"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex items-start justify-between gap-2">
+                  <p className="whitespace-pre-wrap break-words">{transcript || "No transcript yet."}</p>
+                  <button
+                    type="button"
+                    onClick={() => setEditing(true)}
+                    className="shrink-0 text-[10px] underline opacity-75 hover:opacity-100"
+                  >
+                    Edit
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 };

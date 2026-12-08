@@ -14,6 +14,8 @@ const {
   getActiveGroupCall,
   escalateCallToMeeting,
   getAttendance,
+  getMeetingIcs,
+  getSfuToken,
 } = wrapController(meetingControllerModule);
 const router = express.Router();
 
@@ -23,6 +25,8 @@ router.post("/group/:conversationId", protect, messageMutationLimiter, startOrJo
 router.get("/group/:conversationId/active", protect, getActiveGroupCall);
 router.route("/:code").get(protect, getMeeting).delete(protect, profileUpdateLimiter, cancelMeeting);
 router.get("/:code/attendance", protect, getAttendance);
+router.get("/:code/ics", protect, getMeetingIcs);
+router.get("/:code/sfu-token", protect, getSfuToken);
 router.post("/:code/end", protect, profileUpdateLimiter, endMeeting);
 
 module.exports = router;

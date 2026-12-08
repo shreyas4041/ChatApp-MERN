@@ -569,4 +569,106 @@ test("Full-stack API integration suite", async (t) => {
     });
     assert.equal(aliceDel.status, 200);
   });
+
+  await t.test("Notification levels, channel notes/tasks, translation & transcripts", async () => {
+    const grp = await apiFetch("/conversations/group", {
+      method: "POST",
+      token: aliceToken,
+      body: { name: "Release Team", members: [bobId] },
+    });
+    assert.equal(grp.status, 201);
+    const gid = grp.data._id;
+
+    const notif = await apiFetch(`/conversations/${gid}/notification-level`, {
+      method: "PUT",
+      token: bobToken,
+      body: { notificationLevel: "mentions", keywordAlerts: ["deploy", "urgent"] },
+    });
+    assert.equal(notif.status, 200);
+    assert.equal(notif.data.notificationLevel, "mentions");
+    assert.deepEqual(notif.data.keywordAlerts, ["deploy", "urgent"]);
+
+    const notes = await apiFetch(`/conversations/${gid}/notes`, {
+      method: "PUT",
+      token: aliceToken,
+      body: { notes: "Release checklist v2" },
+    });
+    assert.equal(notes.status, 200);
+    assert.equal(notes.data.notes, "Release checklist v2");
+
+    const addTask = await apiFetch(`/conversations/${gid}/tasks`, {
+      method: "POST",
+      token: bobToken,
+      body: { text: "Tag v2.0.0" },
+    });
+    assert.equal(addTask.status, 201);
+    assert.equal(addTask.data.tasks.length, 1);
+    const taskId = addTask.data.tasks[0]._id;
+
+    const toggleTask = await apiFetch(`/conversations/${gid}/tasks/${taskId}`, {
+      method: "PUT",
+      token: aliceToken,
+      body: { done: true },
+    });
+    assert.equal(toggleTask.status, 200);
+    assert.equal(toggleTask.data.tasks[0].done, true);
+
+    const delTask = await apiFetch(`/conversations/${gid}/tasks/${taskId}`, {
+      method: "DELETE",
+      token: aliceToken,
+    });
+    assert.equal(delTask.status, 200);
+    assert.equal(delTask.data.tasks.length, 0);
+
+    const msg = await Message.create({
+      sender: aliceId,
+      conversation: gid,
+      content: "hello",
+      type: "text",
+    });
+
+    const tr = await apiFetch(`/messages/${msg._id}/translate`, {
+      method: "POST",
+      token: bobToken,
+      body: { targetLang: "hi" },
+    });
+    assert.equal(tr.status, 200);
+    assert.equal(tr.data.targetLang, "hi");
+    assert.ok(tr.data.translatedText.length > 0);
+
+    const saveTr = await apiFetch(`/messages/${msg._id}/transcript`, {
+      method: "PUT",
+      token: aliceToken,
+      body: { transcript: "Voice check one two" },
+    });
+    assert.equal(saveTr.status, 200);
+    assert.equal(saveTr.data.transcript, "Voice check one two");
+  });
+
+  await t.test("Meeting .ics calendar invite & SFU session endpoint", async () => {
+    const scheduledFor = new Date(Date.now() + 3600 * 1000).toISOString();
+    const created = await apiFetch("/meetings", {
+      method: "POST",
+      token: aliceToken,
+      body: {
+        title: "Weekly Standup",
+        scheduledFor,
+        recurrence: "weekly",
+        inviteeIds: [bobId],
+      },
+    });
+    assert.equal(created.status, 201);
+    const code = created.data.code;
+
+    const ics = await apiFetch(`/meetings/${code}/ics`, { token: bobToken });
+    assert.equal(ics.status, 200);
+    assert.ok(typeof ics.data === "string");
+    assert.ok(ics.data.includes("BEGIN:VCALENDAR"));
+    assert.ok(ics.data.includes("RRULE:FREQ=WEEKLY"));
+
+    const sfu = await apiFetch(`/meetings/${code}/sfu-token`, { token: aliceToken });
+    assert.equal(sfu.status, 200);
+    assert.equal(sfu.data.mode, "mesh");
+    assert.equal(sfu.data.maxParticipants, 6);
+  });
 });

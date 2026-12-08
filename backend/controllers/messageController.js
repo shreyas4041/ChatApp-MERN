@@ -13,6 +13,7 @@ const { isValidReaction } = require("../utils/emoji");
 const { fetchLinkPreview } = require("../services/linkPreviewService");
 const { SENDER_FIELDS, idOf, isGroupAdmin } = require("../utils/conversationService");
 const { escapeRegex, isValidObjectId, isNonEmptyString } = require("../utils/validation");
+const { translateText } = require("../services/translationService");
 
 const CURATED_GIFS = [
   { id: "gif-wave", title: "Wave Hello", url: "https://media.giphy.com/media/v1.Y2lkPTc5MGI3NjExN3h4cDZ3cXJ0ZTRxYXoxY3Q3a3Z2M3p3M3h4cDZ3cXJ0ZTRxYXoxJmVwPXYxX2dpZnNfc2VhcmNoJmN0PWc/3o7abB06u9bNzA8lu8/giphy.gif", previewText: "👋 Hello!" },
@@ -624,4 +625,56 @@ exports.cancelReminder = async (req, res) => {
   );
   if (!reminder) return res.status(404).json({ message: "Reminder not found." });
   res.json({ _id: reminder._id });
+};
+
+// POST /api/messages/:messageId/translate  { targetLang }
+exports.translateMessage = async (req, res) => {
+  const { messageId } = req.params;
+  if (!isValidObjectId(messageId)) return res.status(400).json({ message: "Invalid message ID." });
+
+  const message = await Message.findById(messageId).select("content transcript conversation deletedFor");
+  if (!message || (message.deletedFor || []).some((id) => idOf(id) === idOf(req.user._id))) {
+    return res.status(404).json({ message: "Message not found." });
+  }
+  const conversation = await Conversation.findOne({
+    _id: message.conversation,
+    members: req.user._id,
+  }).select("_id");
+  if (!conversation) return res.status(403).json({ message: "Not authorized." });
+
+  const sourceText = message.content || message.transcript || "";
+  if (!sourceText.trim()) {
+    return res.status(400).json({ message: "No text content to translate." });
+  }
+  const result = await translateText(sourceText, req.body?.targetLang || "en");
+  res.json({
+    messageId: message._id,
+    ...result,
+  });
+};
+
+// PUT /api/messages/:messageId/transcript  { transcript }
+exports.saveMessageTranscript = async (req, res) => {
+  const { messageId } = req.params;
+  if (!isValidObjectId(messageId)) return res.status(400).json({ message: "Invalid message ID." });
+
+  const message = await Message.findById(messageId);
+  if (!message) return res.status(404).json({ message: "Message not found." });
+
+  const conversation = await Conversation.findOne({
+    _id: message.conversation,
+    members: req.user._id,
+  }).select("_id members");
+  if (!conversation) return res.status(403).json({ message: "Not authorized." });
+
+  const transcript = typeof req.body?.transcript === "string" ? req.body.transcript.trim().slice(0, 5000) : "";
+  message.transcript = transcript;
+  await message.save();
+
+  emitToUsers(conversation.members, "messageTranscriptUpdated", {
+    messageId: message._id,
+    conversationId: conversation._id,
+    transcript,
+  });
+  res.json({ _id: message._id, transcript });
 };

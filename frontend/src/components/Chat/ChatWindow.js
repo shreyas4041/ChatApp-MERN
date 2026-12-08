@@ -418,9 +418,9 @@ const ChatWindow = ({ onToggleUserInfo, onBack }) => {
     }
   };
 
-  const handleFileUpload = (file) => {
+  const handleFileUpload = (file, extra = {}) => {
     if (isBlocked || adminsOnlyBlocked || archived) return toast.warning("Sending attachments is disabled.");
-    return dispatch(uploadFileAction(file, activeConversation._id));
+    return dispatch(uploadFileAction(file, activeConversation._id, extra));
   };
 
   // Slash commands. Returns true when the input should be cleared.

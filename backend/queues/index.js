@@ -40,6 +40,7 @@ const getQueue = (name) => {
         connection: producerConnection,
         prefix: config.redis.keyPrefix,
         defaultJobOptions,
+        skipVersionCheck: true,
       }),
     );
   }

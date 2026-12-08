@@ -5,6 +5,7 @@ import { toast } from "react-toastify";
 import { formatDistanceToNowStrict } from "date-fns";
 import {
   CalendarClock,
+  CalendarPlus,
   Check,
   ClipboardList,
   Copy,
@@ -18,6 +19,7 @@ import AttendanceModal from "../components/Meeting/AttendanceModal";
 import {
   cancelMeeting,
   createMeeting,
+  downloadMeetingIcs,
   fetchMeetings,
   getMeetingByCode,
 } from "../redux/actions/meetingActions";
@@ -410,6 +412,11 @@ const MeetingsPage = () => {
         <MenuItem icon={<Copy size={17} />} onClick={() => copyLink(menu.meeting.code)}>
           Copy link
         </MenuItem>
+        {menu && (
+          <MenuItem icon={<CalendarPlus size={17} />} onClick={() => dispatch(downloadMeetingIcs(menu.meeting.code))}>
+            Add to Calendar (.ics)
+          </MenuItem>
+        )}
         {menu && hasAttendance(menu.meeting, false) && (
           <MenuItem icon={<ClipboardList size={17} />} onClick={() => setAttendanceFor(menu.meeting)}>
             Attendance
@@ -435,6 +442,9 @@ const MeetingsPage = () => {
             <>
               <Button variant="ghost" onClick={() => setScheduleOpen(false)}>
                 Done
+              </Button>
+              <Button variant="outline" startIcon={<CalendarPlus size={15} />} onClick={() => dispatch(downloadMeetingIcs(created.code))}>
+                .ics Invite
               </Button>
               <Button startIcon={<Copy size={15} />} onClick={() => copyLink(created.code)}>
                 Copy link

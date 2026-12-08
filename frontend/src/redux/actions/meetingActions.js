@@ -82,3 +82,75 @@ export const fetchAttendance = (code) => async () => {
     return null;
   }
 };
+
+// Download .ics calendar invite for a meeting.
+export const downloadMeetingIcs = (code) => async () => {
+  try {
+    const { data } = await api.get(`/meetings/${encodeURIComponent(code)}/ics`, {
+      responseType: "blob",
+    });
+    const url = URL.createObjectURL(new Blob([data], { type: "text/calendar;charset=utf-8" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `vynora-${code}.ics`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    return true;
+  } catch {
+    toast.error("Could not download calendar invite.");
+    return false;
+  }
+};
+
+// Fetch SFU/Mesh session capabilities for a meeting room.
+export const fetchMeetingSfuToken = (code) => async () => {
+  try {
+    const { data } = await api.get(`/meetings/${encodeURIComponent(code)}/sfu-token`);
+    return data;
+  } catch {
+    return null;
+  }
+};
+
+// Vault recordings helpers via Redux thunk.
+export const fetchRecordings = () => async () => {
+  try {
+    const { data } = await api.get("/recordings");
+    return Array.isArray(data) ? data : [];
+  } catch {
+    toast.error("Could not load recordings.");
+    return null;
+  }
+};
+
+export const emailRecordingLink = (id) => async () => {
+  try {
+    const { data } = await api.post(`/recordings/${id}/email`);
+    return data;
+  } catch (err) {
+    toast.error(errorOf(err) || "Could not send recording email.");
+    return null;
+  }
+};
+
+export const deleteRecording = (id) => async () => {
+  try {
+    await api.delete(`/recordings/${id}`);
+    return true;
+  } catch {
+    toast.error("Failed to delete recording.");
+    return false;
+  }
+};
+
+export const saveRecordingTranscript = (id, transcript) => async () => {
+  try {
+    const { data } = await api.put(`/recordings/${id}/transcript`, { transcript });
+    return data;
+  } catch {
+    toast.error("Could not save transcript.");
+    return null;
+  }
+};

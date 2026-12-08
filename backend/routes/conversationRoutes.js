@@ -41,6 +41,11 @@ const {
   previewInvite,
   joinByInvite,
   getSharedMedia,
+  updateNotificationLevel,
+  updateNotes,
+  addTask,
+  updateTask,
+  deleteTask,
 } = wrapController(conversationControllerModule);
 const { avatarUpload } = require("../middleware/avatarUpload");
 const {
@@ -125,6 +130,11 @@ router.delete(
 router.put("/:conversationId/category", protect, updateConversationCategory);
 router.put("/:conversationId/wallpaper", protect, updateConversationWallpaper);
 router.put("/:conversationId/notify-level", protect, setNotifyLevel);
+router.put("/:conversationId/notification-level", protect, updateNotificationLevel);
+router.put("/:conversationId/notes", protect, profileUpdateLimiter, updateNotes);
+router.post("/:conversationId/tasks", protect, profileUpdateLimiter, addTask);
+router.put("/:conversationId/tasks/:taskId", protect, profileUpdateLimiter, updateTask);
+router.delete("/:conversationId/tasks/:taskId", protect, profileUpdateLimiter, deleteTask);
 router.put("/:conversationId/mark-unread", protect, messageMutationLimiter, markUnread);
 
 // Archive routes

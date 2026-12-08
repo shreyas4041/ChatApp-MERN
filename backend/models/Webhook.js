@@ -9,8 +9,17 @@ const webhookSchema = new mongoose.Schema(
       index: true,
     },
     name: { type: String, required: true, trim: true, maxlength: 50 },
-    // Only a hash is stored; the URL is shown once, when the hook is created.
-    tokenHash: { type: String, required: true, unique: true },
+    direction: {
+      type: String,
+      enum: ["incoming", "outgoing"],
+      default: "incoming",
+    },
+    // Incoming webhooks authenticate via a secret URL token hash.
+    tokenHash: { type: String, unique: true, sparse: true },
+    // Outgoing webhooks POST JSON events to targetUrl signed with secret.
+    targetUrl: { type: String, trim: true, maxlength: 500 },
+    secret: { type: String, select: false },
+    events: [{ type: String }],
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
     lastUsedAt: Date,
   },

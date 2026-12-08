@@ -15,6 +15,7 @@ import {
   MonitorOff,
   PenLine,
   PhoneOff,
+  PictureInPicture2,
   ScreenShare,
   SendHorizontal,
   Shield,
@@ -30,7 +31,7 @@ import {
 } from "lucide-react";
 import useMeetingRoom from "../hooks/useMeetingRoom";
 import useActiveSpeaker from "../hooks/useActiveSpeaker";
-import { endMeeting, getMeetingByCode } from "../redux/actions/meetingActions";
+import { endMeeting, fetchMeetingSfuToken, getMeetingByCode } from "../redux/actions/meetingActions";
 import { Alert, Avatar, Button, Chip, Drawer, IconButton, Popover, Spinner, Tabs, cn } from "../components/ui";
 import { BrandMark } from "../components/layout/BrandLogo";
 import DevicePickerModal from "../components/Call/DevicePickerModal";
@@ -211,6 +212,9 @@ const MeetingRoomPage = () => {
         );
       }
       setMeeting(found);
+      dispatch(fetchMeetingSfuToken(code)).then((data) => {
+        if (!cancelled && data) setSfuInfo(data);
+      });
       await room.startLocalMedia({ video: !found.isHuddle });
       if (!cancelled && autoJoin) {
         room.join();
@@ -232,6 +236,32 @@ const MeetingRoomPage = () => {
     await dispatch(endMeeting(code));
     navigate("/meetings");
   };
+
+  const [sfuInfo, setSfuInfo] = useState(null);
+  const [pttEnabled, setPttEnabled] = useState(false);
+
+  useEffect(() => {
+    if (!pttEnabled) return undefined;
+    const isInput = (el) => ["INPUT", "TEXTAREA", "SELECT"].includes(el?.tagName) || el?.isContentEditable;
+    const onKeyDown = (e) => {
+      if (e.code === "Space" && !e.repeat && !isInput(e.target)) {
+        e.preventDefault();
+        if (localMedia.muted) room.toggleMute();
+      }
+    };
+    const onKeyUp = (e) => {
+      if (e.code === "Space" && !isInput(e.target)) {
+        e.preventDefault();
+        if (!localMedia.muted) room.toggleMute();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+    };
+  }, [pttEnabled, localMedia.muted, room]);
 
   const tiles = useMemo(() => {
     const me = {
@@ -597,6 +627,11 @@ const MeetingRoomPage = () => {
           <span className="hidden items-center gap-1.5 rounded-full bg-elevated px-3 py-1.5 text-xs font-medium text-muted sm:flex">
             <Users size={14} /> {count}
           </span>
+          {sfuInfo && (
+            <Chip className="hidden sm:inline-flex" title={sfuInfo.configured ? "LiveKit SFU" : "Mesh WebRTC"}>
+              {sfuInfo.configured ? "SFU" : `Mesh · max ${sfuInfo.maxParticipants || 6}`}
+            </Chip>
+          )}
         </div>
       </header>
 
@@ -664,6 +699,36 @@ const MeetingRoomPage = () => {
           >
             {localMedia.muted ? <MicOff size={20} /> : <Mic size={20} />}
           </ControlButton>
+          <ControlButton
+            label={pttEnabled ? "PTT On (Space)" : "Push-to-Talk"}
+            onClick={() => {
+              const next = !pttEnabled;
+              setPttEnabled(next);
+              if (next && !localMedia.muted) room.toggleMute();
+            }}
+            disabled={!room.hasMic}
+            active={pttEnabled}
+          >
+            <Mic size={18} />
+          </ControlButton>
+          {typeof document !== "undefined" && document.pictureInPictureEnabled && (
+            <ControlButton
+              label="PiP"
+              onClick={() => {
+                const vid = Array.from(document.querySelectorAll("video")).find(
+                  (v) => !v.classList.contains("hidden") && v.srcObject,
+                );
+                if (!vid) return;
+                if (document.pictureInPictureElement) {
+                  document.exitPictureInPicture().catch(() => {});
+                } else {
+                  vid.requestPictureInPicture?.().catch(() => {});
+                }
+              }}
+            >
+              <PictureInPicture2 size={20} />
+            </ControlButton>
+          )}
           <ControlButton
             label={localMedia.cameraOff ? "Start video" : "Stop video"}
             onClick={room.toggleCamera}
