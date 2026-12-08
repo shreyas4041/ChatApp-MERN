@@ -42,7 +42,6 @@ import WorkspaceSwitcher from "../Workspace/WorkspaceSwitcher";
 import CreateChannelModal from "../Workspace/CreateChannelModal";
 import BrowseChannelsModal from "../Workspace/BrowseChannelsModal";
 import FoldersModal from "./FoldersModal";
-import { APP_NAME } from "../../config/appConfig";
 
 // Used until the user saves folders of their own.
 const DEFAULT_FOLDERS = [
