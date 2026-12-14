@@ -21,7 +21,7 @@ export const setTheme = (preference) => (dispatch) => {
   dispatch({ type: SET_THEME, payload: preference });
 };
 
-// Highlight colour: "emerald" | "violet" | "sky" | "rose" | "amber".
+// Highlight colour: one of ACCENTS in themeReducer.js.
 export const setAccent = (accent) => (dispatch) => {
   try {
     localStorage.setItem("themeAccent", accent);

@@ -58,34 +58,34 @@ export const clearChatOnLogout = () => (dispatch) => {
 // Fetch all conversations for the logged-in user
 export const fetchConversations =
   (category = null, archived = null) =>
-  async (dispatch, getState) => {
-    try {
-      let url = "/conversations";
-      const params = new URLSearchParams();
-      if (category) params.append("category", category);
-      if (archived !== null) params.append("archived", archived);
-      if (params.toString()) url += `?${params.toString()}`;
+    async (dispatch, getState) => {
+      try {
+        let url = "/conversations";
+        const params = new URLSearchParams();
+        if (category) params.append("category", category);
+        if (archived !== null) params.append("archived", archived);
+        if (params.toString()) url += `?${params.toString()}`;
 
-      const res = await api.get(url);
-      console.log("Fetched conversations: ", res.data);
-      dispatch({
-        type: FETCH_CONVERSATIONS_SUCCESS,
-        payload: res.data,
-        meta: {
-          currentUserId: getState().auth.user?._id || null,
-          category,
-          archived: archived === true || archived === "true",
-        },
-      });
-    } catch (err) {
-      const errorMessage = err.response?.data?.message || err.message;
-      dispatch({
-        type: FETCH_CONVERSATIONS_FAIL,
-        payload: errorMessage,
-      });
-      // Removed error toast
-    }
-  };
+        const res = await api.get(url);
+        console.log("Fetched conversations: ", res.data);
+        dispatch({
+          type: FETCH_CONVERSATIONS_SUCCESS,
+          payload: res.data,
+          meta: {
+            currentUserId: getState().auth.user?._id || null,
+            category,
+            archived: archived === true || archived === "true",
+          },
+        });
+      } catch (err) {
+        const errorMessage = err.response?.data?.message || err.message;
+        dispatch({
+          type: FETCH_CONVERSATIONS_FAIL,
+          payload: errorMessage,
+        });
+        // Removed error toast
+      }
+    };
 
 // Access or Create a 1-on-1 Conversation
 export const accessOrCreateConversation = (userId) => async (dispatch) => {
@@ -148,67 +148,67 @@ export const setActiveConversation = (conversation) => (dispatch) => {
 // Get messages for a specific conversation
 export const getConversationMessages =
   (conversationId, limit = 20) =>
-  async (dispatch, getState) => {
-    dispatch({ type: SET_LOADING_MESSAGES });
-    try {
-      const res = await api.get(
-        `/conversations/${conversationId}/messages?limit=${limit}`,
-      ); // Request with limit
-      // The user may have switched chats while this request was in flight.
-      if (getState().chat.activeConversation?._id !== conversationId) return;
-      dispatch({
-        type: GET_MESSAGES_SUCCESS,
-        payload: res.data,
-        meta: { limit }, // Pass limit to reducer for hasMoreOlderMessages logic
-      });
-    } catch (err) {
-      if (getState().chat.activeConversation?._id !== conversationId) return;
-      const errorMessage = err.response?.data?.message || err.message;
-      dispatch({
-        type: GET_MESSAGES_FAIL,
-        payload: errorMessage,
-      });
-      // Removed error toast
-    }
-  };
+    async (dispatch, getState) => {
+      dispatch({ type: SET_LOADING_MESSAGES });
+      try {
+        const res = await api.get(
+          `/conversations/${conversationId}/messages?limit=${limit}`,
+        ); // Request with limit
+        // The user may have switched chats while this request was in flight.
+        if (getState().chat.activeConversation?._id !== conversationId) return;
+        dispatch({
+          type: GET_MESSAGES_SUCCESS,
+          payload: res.data,
+          meta: { limit }, // Pass limit to reducer for hasMoreOlderMessages logic
+        });
+      } catch (err) {
+        if (getState().chat.activeConversation?._id !== conversationId) return;
+        const errorMessage = err.response?.data?.message || err.message;
+        dispatch({
+          type: GET_MESSAGES_FAIL,
+          payload: errorMessage,
+        });
+        // Removed error toast
+      }
+    };
 
 export const getOlderConversationMessages =
   (conversationId, oldestMessageTimestamp, limit = 20) =>
-  async (dispatch, getState) => {
-    if (!oldestMessageTimestamp) {
-      console.warn(
-        "getOlderConversationMessages called without oldestMessageTimestamp",
-      );
-      dispatch({ type: NO_MORE_OLDER_MESSAGES }); // Can't paginate without a cursor
-      return;
-    }
-    dispatch({ type: SET_LOADING_OLDER_MESSAGES });
-    try {
-      const res = await api.get(
-        `/conversations/${conversationId}/messages?before=${encodeURIComponent(
-          oldestMessageTimestamp,
-        )}&limit=${limit}`,
-      );
-      if (getState().chat.activeConversation?._id !== conversationId) return;
-      if (res.data && res.data.length > 0) {
-        dispatch({
-          type: GET_OLDER_MESSAGES_SUCCESS,
-          payload: res.data, // Messages should come sorted oldest-first from this batch
-          meta: { limit },
-        });
-      } else {
-        dispatch({ type: NO_MORE_OLDER_MESSAGES });
+    async (dispatch, getState) => {
+      if (!oldestMessageTimestamp) {
+        console.warn(
+          "getOlderConversationMessages called without oldestMessageTimestamp",
+        );
+        dispatch({ type: NO_MORE_OLDER_MESSAGES }); // Can't paginate without a cursor
+        return;
       }
-    } catch (err) {
-      const errorMessage = err.response?.data?.message || err.message;
-      dispatch({
-        type: GET_MESSAGES_FAIL,
-        payload: errorMessage,
-      });
-      dispatch({ type: NO_MORE_OLDER_MESSAGES });
-      // Removed error toast
-    }
-  };
+      dispatch({ type: SET_LOADING_OLDER_MESSAGES });
+      try {
+        const res = await api.get(
+          `/conversations/${conversationId}/messages?before=${encodeURIComponent(
+            oldestMessageTimestamp,
+          )}&limit=${limit}`,
+        );
+        if (getState().chat.activeConversation?._id !== conversationId) return;
+        if (res.data && res.data.length > 0) {
+          dispatch({
+            type: GET_OLDER_MESSAGES_SUCCESS,
+            payload: res.data, // Messages should come sorted oldest-first from this batch
+            meta: { limit },
+          });
+        } else {
+          dispatch({ type: NO_MORE_OLDER_MESSAGES });
+        }
+      } catch (err) {
+        const errorMessage = err.response?.data?.message || err.message;
+        dispatch({
+          type: GET_MESSAGES_FAIL,
+          payload: errorMessage,
+        });
+        dispatch({ type: NO_MORE_OLDER_MESSAGES });
+        // Removed error toast
+      }
+    };
 
 let outboxSequence = 0;
 const nextClientId = () => `local-${Date.now()}-${(outboxSequence += 1)}`;
@@ -758,8 +758,10 @@ export const votePollAction = (messageId, optionId) => async (dispatch) => {
   try {
     const res = await api.post(`/messages/${messageId}/poll/vote`, { optionId });
     dispatch({ type: UPDATE_MESSAGE_SUCCESS, payload: { message: res.data } });
+    return res.data;
   } catch (err) {
     toast.error(err.response?.data?.message || "Could not submit vote.");
+    return null;
   }
 };
 
@@ -839,9 +841,9 @@ export const updateConversationNotes = (conversationId, notes) =>
     "Could not save notes",
   );
 
-export const addConversationTask = (conversationId, text) =>
+export const addConversationTask = (conversationId, text, details = {}) =>
   applyConversation(
-    () => api.post(`/conversations/${conversationId}/tasks`, { text }),
+    () => api.post(`/conversations/${conversationId}/tasks`, { text, ...details }),
     "Could not add task",
   );
 
@@ -874,6 +876,17 @@ export const saveMessageTranscript = (messageId, transcript) => () =>
     async () => (await api.put(`/messages/${messageId}/transcript`, { transcript })).data,
     "Could not save transcript.",
   );
+
+// Your private chat with yourself, created the first time you open it.
+export const openSavedMessages = () => async (dispatch, getState) => {
+  const data = await attempt(
+    async () => (await api.post("/conversations/saved")).data,
+    "Could not open Saved Messages.",
+  );
+  if (!data) return;
+  if (getState().chat.activeConversation?._id !== data._id) dispatch(setActiveConversation(data));
+  dispatch({ type: CREATE_GROUP_SUCCESS, payload: data });
+};
 
 export const previewGroupInvite = (inviteCode) => async () => {
   try {

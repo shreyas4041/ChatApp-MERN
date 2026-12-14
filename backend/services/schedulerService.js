@@ -9,6 +9,8 @@ const { notify } = require("./notificationService");
 const { rollRecurringMeeting } = require("./meetingService");
 const { scheduleFileCleanup } = require("./fileCleanupService");
 const { emitToUsers } = require("../socketSetup");
+const { dispatchTaskReminders } = require("./taskService");
+const { closeExpiredPolls } = require("./pollService");
 
 let pollTimer = null;
 let running = false;
@@ -150,6 +152,8 @@ const runSchedulerTick = async () => {
     await dispatchScheduledMessages();
     await purgeExpiredMessages();
     await dispatchReminders();
+    await dispatchTaskReminders();
+    await closeExpiredPolls();
     await purgeExpiredStories();
     await rollMissedMeetings();
   } catch (err) {

@@ -34,7 +34,8 @@ const apiLimiter = createLimiter({
 const authLimiter = createLimiter({
   keyPrefix: "auth",
   windowMs: 15 * 60 * 1000,
-  max: 10,
+  // Raised only by the end-to-end tests, which sign up many people at once.
+  max: Number(process.env.AUTH_RATE_LIMIT) || 10,
   message: "Too many authentication attempts, please try again later.",
 });
 
@@ -48,7 +49,7 @@ const uploadLimiter = createLimiter({
 const friendRequestLimiter = createLimiter({
   keyPrefix: "friend_request",
   windowMs: 10 * 60 * 1000,
-  max: 25,
+  max: Number(process.env.FRIEND_RATE_LIMIT) || 25, // raised by the end-to-end tests
   message: "Too many friend request actions, please try again later.",
 });
 
@@ -70,7 +71,7 @@ const webhookLimiter = createLimiter({
 const profileUpdateLimiter = createLimiter({
   keyPrefix: "profile_update",
   windowMs: 15 * 60 * 1000,
-  max: 20,
+  max: Number(process.env.PROFILE_RATE_LIMIT) || 20, // raised by the end-to-end tests
   message: "Too many profile updates, please try again later.",
 });
 

@@ -32,7 +32,6 @@ import {
 import api, { API_URL } from "../../api";
 import {
   addReaction,
-  closePollAction,
   deleteMessage,
   forwardMessagesAction,
   removeReaction,
@@ -40,7 +39,6 @@ import {
   toggleStarMessage,
   translateMessageAction,
   updateMessage,
-  votePollAction,
 } from "../../redux/actions/chatActions";
 import { downloadFile } from "../../utils/downloadUtils";
 import { Avatar, Button, IconButton, Menu, MenuDivider, MenuItem, Modal, Popover, cn } from "../ui";
@@ -50,7 +48,9 @@ import useCustomEmojis from "../../hooks/useCustomEmojis";
 import { renderRichText } from "../../utils/richText";
 import MediaPreviewModal from "./MediaPreviewModal";
 import ForwardMessageModal from "./ForwardMessageModal";
+import PollView from "./PollView";
 import VoicePlayer from "./VoicePlayer";
+import { useTranslation } from "../../i18n";
 
 const REACTION_EMOJIS = ["❤️", "😂", "😮", "😢", "👍", "👎"];
 
@@ -114,6 +114,7 @@ const MessageItem = ({
   onToggleSelect,
   inThread = false,
 }) => {
+  const { t } = useTranslation();
   const dispatch = useDispatch();
   const currentUser = useSelector((state) => state.auth.user);
   const activeConversation = useSelector((state) => state.chat.activeConversation);
@@ -205,7 +206,7 @@ const MessageItem = ({
     <IconButton
       tone="overlay"
       size="sm"
-      label="Download"
+      label={t("msg.download")}
       onClick={(e) => {
         e.stopPropagation();
         handleDownload();
@@ -220,7 +221,7 @@ const MessageItem = ({
     switch (message.type) {
       case "image":
       case "gif":
-        if (!fileUrl) return <p className="text-sm opacity-70">[Image not available]</p>;
+        if (!fileUrl) return <p className="text-sm opacity-70">{t("msg.imageUnavailable")}</p>;
         return (
           <div
             role="button"
@@ -232,7 +233,7 @@ const MessageItem = ({
           >
             <img
               src={fileUrl}
-              alt={message.fileName || "Attachment"}
+              alt={message.fileName || t("msg.attachment")}
               loading="lazy"
               className="block max-h-80 w-full object-cover"
             />
@@ -263,77 +264,8 @@ const MessageItem = ({
         );
       }
 
-      case "poll": {
-        const poll = message.poll || {};
-        const totalVotes = (poll.options || []).reduce((sum, o) => sum + (o.votes?.length || 0), 0);
-        const canClose = !poll.closed && (isOwnMessage || isAdmin);
-        return (
-          <div className="w-[min(310px,72vw)] space-y-2.5">
-            <div className="flex items-start justify-between gap-2">
-              <p className="text-[15px] font-bold leading-snug">{poll.question}</p>
-              {poll.closed && (
-                <span className="shrink-0 rounded-full bg-black/15 px-2 py-0.5 text-[10px] font-semibold">
-                  Closed
-                </span>
-              )}
-            </div>
-            <div className="space-y-1.5">
-              {(poll.options || []).map((opt) => {
-                const count = opt.votes?.length || 0;
-                const pct = totalVotes > 0 ? Math.round((count / totalVotes) * 100) : 0;
-                const voted = (opt.votes || []).some((v) => (v?._id || v) === currentUser?._id);
-                return (
-                  <button
-                    key={opt._id}
-                    type="button"
-                    disabled={poll.closed}
-                    onClick={() => dispatch(votePollAction(message._id, opt._id))}
-                    className={cn(
-                      "relative w-full overflow-hidden rounded-xl border px-3 py-2 text-left text-xs transition",
-                      isOwnMessage
-                        ? "border-white/25 bg-black/10 hover:bg-black/20"
-                        : "border-line bg-surface hover:border-accent",
-                      voted && "ring-2 ring-current",
-                    )}
-                  >
-                    <div
-                      className={cn(
-                        "absolute inset-y-0 left-0 transition-all",
-                        isOwnMessage ? "bg-white/20" : "bg-accent/15",
-                      )}
-                      style={{ width: `${pct}%` }}
-                    />
-                    <div className="relative flex items-center justify-between gap-2 font-medium">
-                      <span className="truncate">
-                        {voted ? "✓ " : ""}
-                        {opt.text}
-                      </span>
-                      <span className="shrink-0 opacity-80">
-                        {count} ({pct}%)
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-            <div className="flex items-center justify-between text-[11px] opacity-80">
-              <span>
-                {totalVotes} {totalVotes === 1 ? "vote" : "votes"}
-                {poll.allowMultiple ? " · Multiple choice" : ""}
-              </span>
-              {canClose && (
-                <button
-                  type="button"
-                  onClick={() => dispatch(closePollAction(message._id))}
-                  className="font-semibold underline"
-                >
-                  Close poll
-                </button>
-              )}
-            </div>
-          </div>
-        );
-      }
+      case "poll":
+        return <PollView message={message} isOwnMessage={isOwnMessage} isAdmin={isAdmin} />;
 
       case "location": {
         const loc = message.location || {};
@@ -352,7 +284,7 @@ const MessageItem = ({
               <MapPin size={20} />
             </span>
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-semibold">{loc.label || "Shared location"}</p>
+              <p className="truncate text-sm font-semibold">{loc.label || t("msg.sharedLocation")}</p>
               <p className="text-[11px] opacity-75">
                 {Number(loc.lat).toFixed(4)}, {Number(loc.lng).toFixed(4)}
               </p>
@@ -380,7 +312,7 @@ const MessageItem = ({
             {c.userId && c.userId !== currentUser?._id && onMessageContact && (
               <IconButton
                 size="sm"
-                label="Message contact"
+                label={t("msg.messageContact")}
                 onClick={() => onMessageContact(c.userId)}
                 className="!text-current"
               >
@@ -392,7 +324,7 @@ const MessageItem = ({
       }
 
       case "video":
-        if (!fileUrl) return <p className="text-sm opacity-70">[Video not available]</p>;
+        if (!fileUrl) return <p className="text-sm opacity-70">{t("msg.videoUnavailable")}</p>;
         return (
           <video
             src={fileUrl}
@@ -403,7 +335,7 @@ const MessageItem = ({
         );
 
       case "audio":
-        if (!fileUrl) return <p className="text-sm opacity-70">[Audio not available]</p>;
+        if (!fileUrl) return <p className="text-sm opacity-70">{t("msg.audioUnavailable")}</p>;
         return (
           <VoicePlayer
             src={fileUrl}
@@ -416,7 +348,7 @@ const MessageItem = ({
         );
 
       case "file": {
-        if (!fileUrl) return <p className="text-sm opacity-70">[File not available]</p>;
+        if (!fileUrl) return <p className="text-sm opacity-70">{t("msg.fileUnavailable")}</p>;
         const isPDF = message.mimeType === "application/pdf";
         return (
           <div
@@ -434,15 +366,15 @@ const MessageItem = ({
               <FileText size={20} />
             </span>
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-semibold">{message.fileName || "File"}</p>
+              <p className="truncate text-sm font-semibold">{message.fileName || t("msg.file")}</p>
               <p className="text-xs opacity-70">{formatBytes(message.fileSize)}</p>
             </div>
             {isPDF && (
-              <IconButton size="sm" label="Preview PDF" onClick={() => setPreviewOpen(true)} className="!text-current">
+              <IconButton size="sm" label={t("msg.previewPdf")} onClick={() => setPreviewOpen(true)} className="!text-current">
                 <Eye size={17} />
               </IconButton>
             )}
-            <IconButton size="sm" label="Download file" onClick={handleDownload} className="!text-current">
+            <IconButton size="sm" label={t("msg.downloadFile")} onClick={handleDownload} className="!text-current">
               <Download size={17} />
             </IconButton>
           </div>
@@ -478,7 +410,7 @@ const MessageItem = ({
               >
                 <div className="mb-1 flex items-center justify-between gap-2">
                   <select
-                    aria-label="Translation language"
+                    aria-label={t("msg.translationLanguage")}
                     value={translated.targetLang || "en"}
                     disabled={translating}
                     onChange={(e) => handleTranslate(e.target.value)}
@@ -492,7 +424,7 @@ const MessageItem = ({
                   </select>
                   <button
                     type="button"
-                    aria-label="Close translation"
+                    aria-label={t("msg.closeTranslation")}
                     onClick={() => setTranslated(null)}
                     className="opacity-70 hover:opacity-100"
                   >
@@ -510,7 +442,7 @@ const MessageItem = ({
   const nameOf = (user) =>
     user?.username ||
     activeConversation?.members?.find((m) => m._id === (user?._id || user))?.username ||
-    "Someone";
+    t("msg.someone");
   // emoji -> names of the people who used it
   const reactionNames = (message.reactions || []).reduce((acc, r) => {
     if (r.emoji) (acc[r.emoji] = acc[r.emoji] || []).push(nameOf(r.user));
@@ -520,7 +452,7 @@ const MessageItem = ({
   const optionsButton = (
     <IconButton
       size="sm"
-      label="Message options"
+      label={t("msg.options")}
       onClick={(e) => setMenuAnchor(e.currentTarget)}
       className="self-center opacity-40 md:opacity-0 md:focus-visible:opacity-100 md:group-hover:opacity-100"
     >
@@ -556,7 +488,7 @@ const MessageItem = ({
             type="checkbox"
             checked={selected}
             readOnly
-            aria-label="Select message"
+            aria-label={t("msg.select")}
             className={cn("h-4 w-4 shrink-0 self-center", isOwnMessage && "mr-auto")}
           />
         )}
@@ -588,7 +520,7 @@ const MessageItem = ({
             <p className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-accent">
               {message.botName || message.sender?.username}
               {message.botName && (
-                <span className="rounded bg-accent/15 px-1 text-[9px] font-bold uppercase">Bot</span>
+                <span className="rounded bg-accent/15 px-1 text-[9px] font-bold uppercase">{t("msg.bot")}</span>
               )}
             </p>
           )}
@@ -596,7 +528,7 @@ const MessageItem = ({
           {message.isForwarded && (
             <p className="mb-1.5 flex items-center gap-1 text-xs italic opacity-75">
               <Forward size={12} />
-              Forwarded from {message.originalSender?.username || "someone"}
+              {t("msg.forwardedFrom")} {message.originalSender?.username || "someone"}
             </p>
           )}
 
@@ -635,13 +567,13 @@ const MessageItem = ({
                   if (e.key === "Escape") setIsEditing(false);
                 }}
                 className="w-full resize-none rounded-lg bg-black/15 p-2 text-[15px] text-inherit outline-none"
-                aria-label="Edit message"
+                aria-label={t("msg.editMessage")}
               />
               <div className="flex justify-end gap-1">
-                <IconButton size="sm" label="Cancel edit" onClick={() => setIsEditing(false)} className="!text-current">
+                <IconButton size="sm" label={t("msg.cancelEdit")} onClick={() => setIsEditing(false)} className="!text-current">
                   <X size={16} />
                 </IconButton>
-                <IconButton size="sm" label="Save edit" onClick={saveEdit} className="!text-current">
+                <IconButton size="sm" label={t("msg.saveEdit")} onClick={saveEdit} className="!text-current">
                   <Check size={16} />
                 </IconButton>
               </div>
@@ -681,8 +613,8 @@ const MessageItem = ({
             >
               {isStarred && <Star size={11} className="fill-warn text-warn" />}
               {isPinned && <Pin size={11} className="rotate-45" />}
-              {message.expiresAt && <Timer size={11} title="Disappearing message" />}
-              {message.isEdited && <span>edited ·</span>}
+              {message.expiresAt && <Timer size={11} title={t("msg.disappearing")} />}
+              {message.isEdited && <span>{t("msg.edited")}</span>}
               {timeLabel}
               {isOwnMessage && (isRead ? <CheckCheck size={14} /> : <Check size={14} />)}
             </p>
@@ -709,10 +641,12 @@ const MessageItem = ({
           )}
         >
           <MessageSquareText size={14} />
-          {message.replyCount} {message.replyCount === 1 ? "reply" : "replies"}
+          {message.replyCount === 1 ? t("msg.oneReply") : t("msg.replies", { count: message.replyCount })}
           {message.lastReplyAt && (
             <span className="font-normal text-muted">
-              last {new Date(message.lastReplyAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+              {t("msg.lastReply", {
+                time: new Date(message.lastReplyAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+              })}
             </span>
           )}
         </button>
@@ -743,7 +677,7 @@ const MessageItem = ({
               setMenuAnchor(null);
               setPickerOpen(true);
             }}
-            aria-label="More emoji"
+            aria-label={t("msg.moreEmoji")}
             className="grid h-10 w-10 place-items-center rounded-full text-muted hover:bg-elevated"
           >
             <Plus size={18} />
@@ -752,58 +686,58 @@ const MessageItem = ({
         <MenuDivider />
         {onReply && (
           <MenuItem icon={<Reply size={17} />} onClick={() => onReply(message)}>
-            Reply
+            {t("msg.reply")}
           </MenuItem>
         )}
         {!inThread && onOpenThread && (
           <MenuItem icon={<MessageSquareText size={17} />} onClick={() => onOpenThread(message)}>
-            Reply in thread
+            {t("msg.replyInThread")}
           </MenuItem>
         )}
         {onRemind && (
           <MenuItem icon={<BellRing size={17} />} onClick={() => onRemind(message)}>
-            Remind me…
+            {t("msg.remindMe")}
           </MenuItem>
         )}
         {!inThread && !isOwnMessage && onMarkUnread && (
           <MenuItem icon={<MailOpen size={17} />} onClick={() => onMarkUnread(message)}>
-            Mark unread from here
+            {t("msg.markUnread")}
           </MenuItem>
         )}
         {!inThread && onStartSelect && (
           <MenuItem icon={<CheckSquare size={17} />} onClick={() => onStartSelect(message)}>
-            Select messages
+            {t("msg.selectMessages")}
           </MenuItem>
         )}
         <MenuItem icon={<Star size={17} />} onClick={() => dispatch(toggleStarMessage(message._id))}>
-          {isStarred ? "Unstar" : "Star message"}
+          {isStarred ? t("msg.unstar") : t("msg.star")}
         </MenuItem>
         {(!message.type || message.type === "text") && message.content && (
           <MenuItem icon={<Languages size={17} />} onClick={() => handleTranslate("en")}>
-            {translating ? "Translating…" : "Translate"}
+            {translating ? t("msg.translating") : t("msg.translate")}
           </MenuItem>
         )}
         {!inThread && (!isGroup || isAdmin) && (
           <MenuItem icon={<Pin size={17} />} onClick={() => onTogglePin?.(message._id)}>
-            {isPinned ? "Unpin" : "Pin in chat"}
+            {isPinned ? t("msg.unpin") : t("msg.pin")}
           </MenuItem>
         )}
         {isOwnMessage && onShowReadBy && (
           <MenuItem icon={<Info size={17} />} onClick={() => onShowReadBy?.(message)}>
-            {isGroup ? "Read by…" : "Message info"}
+            {isGroup ? t("msg.readBy") : t("msg.info")}
           </MenuItem>
         )}
         <MenuItem icon={<Forward size={17} />} onClick={() => setForwardOpen(true)}>
-          Forward
+          {t("msg.forward")}
         </MenuItem>
         {message.reactions?.length > 0 && (
           <MenuItem icon={<Smile size={17} />} onClick={() => setReactionsOpen(true)}>
-            Who reacted
+            {t("msg.whoReacted")}
           </MenuItem>
         )}
         {myReaction && (
           <MenuItem icon={<Smile size={17} />} onClick={() => dispatch(removeReaction(message._id))}>
-            Remove my reaction
+            {t("msg.removeReaction")}
           </MenuItem>
         )}
         {isOwnMessage && message.type === "text" && (
@@ -814,29 +748,29 @@ const MessageItem = ({
               setIsEditing(true);
             }}
           >
-            Edit
+            {t("msg.edit")}
           </MenuItem>
         )}
         {!isOwnMessage && onReportMessage && (
           <MenuItem icon={<Flag size={17} />} onClick={() => onReportMessage?.(message)}>
-            Report message
+            {t("msg.report")}
           </MenuItem>
         )}
         <MenuItem icon={<Trash2 size={17} />} danger onClick={() => setDeleteOpen(true)}>
-          Delete
+          {t("msg.delete")}
         </MenuItem>
       </Menu>
 
       <Modal
         open={deleteOpen}
         onClose={() => setDeleteOpen(false)}
-        title="Delete message?"
+        title={t("msg.deleteTitle")}
         size="sm"
         mobileFull={false}
         footer={
           <>
             <Button variant="ghost" onClick={() => setDeleteOpen(false)}>
-              Cancel
+              {t("common.cancel")}
             </Button>
             <Button
               variant="outline"
@@ -845,7 +779,7 @@ const MessageItem = ({
                 dispatch(deleteMessage(message._id, "me"));
               }}
             >
-              Delete for me
+              {t("chat.deleteForMe")}
             </Button>
             {isOwnMessage && (
               <Button
@@ -855,7 +789,7 @@ const MessageItem = ({
                   dispatch(deleteMessage(message._id, "everyone"));
                 }}
               >
-                Delete for everyone
+                {t("chat.deleteForEveryone")}
               </Button>
             )}
           </>
@@ -863,8 +797,8 @@ const MessageItem = ({
       >
         <p className="text-sm text-muted">
           {isOwnMessage
-            ? "Choose whether to remove this message only from your view or for everyone in the chat."
-            : "This removes the message from your view only. Other participants still see it."}
+            ? t("msg.deleteChoose")
+            : t("msg.deleteMineOnly")}
         </p>
       </Modal>
 

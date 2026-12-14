@@ -9,6 +9,8 @@ const PushSubscription = require("../models/PushSubscription");
 const ScheduledMessage = require("../models/ScheduledMessage");
 const MessageReminder = require("../models/MessageReminder");
 const Story = require("../models/Story");
+const PollVote = require("../models/PollVote");
+const MeetingMessage = require("../models/MeetingMessage");
 const Workspace = require("../models/Workspace");
 const Webhook = require("../models/Webhook");
 const {
@@ -414,7 +416,7 @@ exports.getSuggestedUsers = async (req, res) => {
 // GET /api/users/me/export  — Download JSON archive of my account data
 exports.exportMyData = async (req, res) => {
   const userId = req.user._id;
-  const [user, conversations, messages, callLogs, recordings] = await Promise.all([
+  const [user, conversations, messages, callLogs, recordings, meetingMessages] = await Promise.all([
     User.findById(userId)
       .select("-password -resetPasswordTokenHash -resetPasswordExpires")
       .populate("friends", "username email firstName lastName")
@@ -432,6 +434,7 @@ exports.exportMyData = async (req, res) => {
       .limit(1000)
       .lean(),
     Recording.find({ owner: userId }).sort({ createdAt: -1 }).lean(),
+    MeetingMessage.find({ sender: userId }).select("meeting text createdAt").sort({ createdAt: -1 }).limit(5000).lean(),
   ]);
 
   const payload = {
@@ -442,6 +445,7 @@ exports.exportMyData = async (req, res) => {
     messages,
     callLogs,
     recordings,
+    meetingMessages,
   };
 
   res.setHeader("Content-Type", "application/json");
@@ -500,6 +504,15 @@ exports.deleteMyAccount = async (req, res) => {
   const stories = await Story.find({ author: userId }).select("mediaUrl");
   scheduleFileCleanup(stories.map((s) => s.mediaUrl).filter(Boolean));
 
+  // Saved Messages are private to this person, so they go too.
+  const saved = await Conversation.findOne({ isSaved: true, members: userId }).select("_id");
+  if (saved) {
+    const files = await Message.find({ conversation: saved._id, fileUrl: { $ne: null } }).select("fileUrl");
+    scheduleFileCleanup(files.map((m) => m.fileUrl).filter(Boolean));
+    await Message.deleteMany({ conversation: saved._id });
+    await saved.deleteOne();
+  }
+
   const sessions = await Session.find({ user: userId }).select("_id");
 
   await Promise.all([
@@ -507,6 +520,8 @@ exports.deleteMyAccount = async (req, res) => {
     PushSubscription.deleteMany({ user: userId }),
     ScheduledMessage.deleteMany({ sender: userId }),
     MessageReminder.deleteMany({ user: userId }),
+    PollVote.deleteMany({ user: userId }),
+    MeetingMessage.deleteMany({ sender: userId }),
     Story.deleteMany({ author: userId }),
     FriendRequest.deleteMany({ $or: [{ sender: userId }, { receiver: userId }] }),
     User.updateMany({ friends: userId }, { $pull: { friends: userId, blockedUsers: userId } }),

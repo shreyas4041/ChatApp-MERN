@@ -9,6 +9,11 @@ const {
   closeAttendance,
   announceHuddle,
 } = require("../services/meetingService");
+const {
+  MAX_CHAT_LENGTH,
+  loadChatHistory,
+  postChatMessage,
+} = require("../services/meetingChatService");
 
 const EARLY_JOIN_MS = 15 * 60 * 1000; // guests may join 15 min before the start
 const ALLOWED_MEETING_REACTIONS = ["👍", "❤️", "😂", "👏", "🎉", "😮"];
@@ -142,10 +147,6 @@ const registerMeetingHandlers = (io, socket) => {
 
       const existing = rooms.getRoom(code);
       const alreadyHere = existing?.get(userId);
-      if (!alreadyHere && rooms.roomSize(code) >= rooms.MAX_PARTICIPANTS) {
-        return reply({ ok: false, error: `This meeting is full (${rooms.MAX_PARTICIPANTS} people).` });
-      }
-
       // Waiting room check for non-host participants.
       if (meeting.waitingRoomEnabled && !isHost && !alreadyHere && !rooms.isAdmitted(code, userId)) {
         waitingCode = code;
@@ -199,6 +200,8 @@ const registerMeetingHandlers = (io, socket) => {
       });
 
       if (!alreadyHere) await recordJoin(meeting._id, socket.user);
+      // Being let back in gives the chat back too.
+      await Meeting.updateOne({ _id: meeting._id }, { $pull: { chatRemoved: userId } });
       await announceHuddle(meeting);
 
       reply({
@@ -209,7 +212,7 @@ const registerMeetingHandlers = (io, socket) => {
         isHost,
         participants: others,
         waitingList: isHost ? rooms.listWaiting(code) : [],
-        chatLog: rooms.getChatLog(code),
+        chatLog: await loadChatHistory(meeting),
         meeting: {
           code,
           title: meeting.title,
@@ -250,18 +253,17 @@ const registerMeetingHandlers = (io, socket) => {
     io.to(rooms.roomName(currentCode)).emit("meeting:media", { userId, ...entry.media });
   });
 
-  socket.on("meeting:chat", (data = {}) => {
-    if (!currentCode) return;
+  socket.on("meeting:chat", async (data = {}) => {
+    const code = currentCode;
+    if (!code) return;
     const text = typeof data.text === "string" ? data.text.trim() : "";
-    if (!text || text.length > 1000) return;
-    const msg = {
-      id: crypto.randomUUID(),
-      user: publicProfile(socket.user),
-      text,
-      timestamp: new Date().toISOString(),
-    };
-    rooms.appendChat(currentCode, msg);
-    io.to(rooms.roomName(currentCode)).emit("meeting:chat", msg);
+    if (!text || text.length > MAX_CHAT_LENGTH) return;
+    try {
+      const meeting = await Meeting.findOne({ code });
+      if (meeting) await postChatMessage(meeting, userId, text);
+    } catch (err) {
+      console.error("meeting:chat failed:", err.message);
+    }
   });
 
   socket.on("meeting:reaction", (data = {}) => {
@@ -306,6 +308,7 @@ const registerMeetingHandlers = (io, socket) => {
     const guest = rooms.getWaitingEntry(currentCode, data.userId);
     rooms.removeWaiting(currentCode, data.userId);
     if (guest) {
+      await Meeting.updateOne({ _id: meeting._id }, { $addToSet: { chatRemoved: data.userId } });
       io.to(guest.socketId).emit("meeting:rejected", { code: currentCode });
     }
     await notifyHostWaiting(currentCode);
@@ -339,6 +342,7 @@ const registerMeetingHandlers = (io, socket) => {
     if (!meeting || !data.userId || data.userId === userId) return;
     const entry = rooms.getRoom(currentCode)?.get(data.userId);
     if (!entry) return;
+    await Meeting.updateOne({ _id: meeting._id }, { $addToSet: { chatRemoved: data.userId } });
     io.to(entry.socketId).emit("meeting:kicked", { code: currentCode });
     io.sockets.sockets.get(entry.socketId)?.leave(rooms.roomName(currentCode));
     rooms.removeParticipant(currentCode, data.userId);

@@ -38,6 +38,7 @@ import {
   cn,
 } from "../components/ui";
 import RecordingsTab from "../components/Call/RecordingsTab";
+import { useTranslation } from "../i18n";
 
 const MISSED = ["missed", "cancelled", "busy"];
 
@@ -54,31 +55,32 @@ const formatDuration = (seconds) => {
 const timeLabel = (call) =>
   new Date(call.startedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
-const dayLabel = (iso) => {
+const dayLabel = (iso, t) => {
   const date = new Date(iso);
   const today = new Date();
   const yesterday = new Date();
   yesterday.setDate(today.getDate() - 1);
-  if (date.toDateString() === today.toDateString()) return "Today";
-  if (date.toDateString() === yesterday.toDateString()) return "Yesterday";
+  if (date.toDateString() === today.toDateString()) return t("calls.today");
+  if (date.toDateString() === yesterday.toDateString()) return t("calls.yesterday");
   return date.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short" });
 };
 
 // What to show in the subtitle, e.g. "Missed video call" / "Outgoing voice call · 3m 12s".
-const describe = (call) => {
+const describe = (call, t) => {
   const video = call.callType === "video";
-  const kind = video ? "video" : "voice";
-  const Kind = video ? "Video" : "Voice";
-  if (isMissed(call)) return `Missed ${kind} call`;
+  const kind = t(video ? "calls.kindVideo" : "calls.kindVoice");
+  const Kind = t(video ? "calls.video" : "calls.voice");
+  if (isMissed(call)) return t("calls.missedKind", { kind });
   if (call.status === "rejected") {
-    return call.direction === "outgoing" ? `${Kind} call declined` : `Declined ${kind} call`;
+    return call.direction === "outgoing" ? t("calls.kindDeclined", { kind: Kind }) : t("calls.declinedKind", { kind });
   }
   if (call.direction === "outgoing" && MISSED.includes(call.status)) {
-    return call.status === "busy" ? "Busy" : call.status === "cancelled" ? `Cancelled ${kind} call` : "No answer";
+    if (call.status === "busy") return t("calls.busy");
+    return call.status === "cancelled" ? t("calls.cancelledKind", { kind }) : t("calls.noAnswer");
   }
-  const base = call.direction === "outgoing" ? "Outgoing" : "Incoming";
   const length = formatDuration(call.duration);
-  return `${base} ${kind} call${length ? ` · ${length}` : ""}`;
+  const base = t(call.direction === "outgoing" ? "calls.outgoingKind" : "calls.incomingKind", { kind });
+  return length ? `${base} · ${length}` : base;
 };
 
 const DirectionIcon = ({ call }) => {
@@ -88,6 +90,7 @@ const DirectionIcon = ({ call }) => {
 };
 
 const CallRow = ({ call, onCall, onRemove, onMenu }) => {
+  const { t } = useTranslation();
   const video = call.callType === "video";
   return (
     <li className="group flex min-w-0 items-center gap-3 px-3 py-3 transition hover:bg-elevated/60 sm:px-4">
@@ -95,13 +98,13 @@ const CallRow = ({ call, onCall, onRemove, onMenu }) => {
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline justify-between gap-2">
           <p className={cn("truncate font-semibold", isMissed(call) ? "text-danger" : "text-ink")}>
-            {call.peer?.username || "Unknown user"}
+            {call.peer?.username || t("calls.unknownUser")}
           </p>
           <span className="shrink-0 text-xs text-faint sm:hidden">{timeLabel(call)}</span>
         </div>
         <p className="flex items-center gap-1.5 text-xs text-muted">
           <DirectionIcon call={call} />
-          <span className="truncate">{describe(call)}</span>
+          <span className="truncate">{describe(call, t)}</span>
         </p>
       </div>
       <time dateTime={call.startedAt} className="hidden shrink-0 text-xs text-faint sm:block">
@@ -110,14 +113,14 @@ const CallRow = ({ call, onCall, onRemove, onMenu }) => {
 
       {/* Wide screens: every action is one click away. */}
       <div className="hidden shrink-0 items-center gap-1 sm:flex">
-        <IconButton tone="accent" label="Voice call" onClick={() => onCall(call.peer, "audio")}>
+        <IconButton tone="accent" label={t("calls.voiceCall")} onClick={() => onCall(call.peer, "audio")}>
           <Phone size={18} />
         </IconButton>
-        <IconButton tone="accent" label="Video call" onClick={() => onCall(call.peer, "video")}>
+        <IconButton tone="accent" label={t("calls.videoCall")} onClick={() => onCall(call.peer, "video")}>
           <Video size={18} />
         </IconButton>
         <IconButton
-          label="Remove from history"
+          label={t("calls.remove")}
           onClick={() => onRemove(call)}
           className="md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
         >
@@ -127,10 +130,10 @@ const CallRow = ({ call, onCall, onRemove, onMenu }) => {
 
       {/* Phones: call back the same way, the rest sits in a menu. */}
       <div className="flex shrink-0 items-center sm:hidden">
-        <IconButton tone="accent" label="Call back" onClick={() => onCall(call.peer, video ? "video" : "audio")}>
+        <IconButton tone="accent" label={t("calls.callBack")} onClick={() => onCall(call.peer, video ? "video" : "audio")}>
           {video ? <Video size={19} /> : <Phone size={19} />}
         </IconButton>
-        <IconButton size="sm" label="Call options" onClick={(e) => onMenu(e.currentTarget, call)}>
+        <IconButton size="sm" label={t("calls.options")} onClick={(e) => onMenu(e.currentTarget, call)}>
           <MoreVertical size={17} />
         </IconButton>
       </div>
@@ -140,6 +143,7 @@ const CallRow = ({ call, onCall, onRemove, onMenu }) => {
 
 // Friends you can ring straight away, online ones first.
 const CallPicker = ({ friends, onCall }) => {
+  const { t } = useTranslation();
   const [term, setTerm] = useState("");
   const list = useMemo(() => {
     const needle = term.trim().toLowerCase();
@@ -149,32 +153,32 @@ const CallPicker = ({ friends, onCall }) => {
   }, [friends, term]);
 
   if (!friends?.length) {
-    return <p className="py-3 text-sm text-muted">Add friends in People, then you can call them from here.</p>;
+    return <p className="py-3 text-sm text-muted">{t("calls.addFriends")}</p>;
   }
 
   return (
     <>
       <Input
-        placeholder="Search friends"
-        aria-label="Search friends to call"
+        placeholder={t("calls.searchFriends")}
+        aria-label={t("calls.searchFriendsToCall")}
         startIcon={<Search size={16} />}
         value={term}
         onChange={(e) => setTerm(e.target.value)}
         wrapperClassName="mb-2"
       />
-      {list.length === 0 && <p className="py-3 text-sm text-muted">No friend matches that.</p>}
+      {list.length === 0 && <p className="py-3 text-sm text-muted">{t("calls.noFriendMatch")}</p>}
       <ul className="scroll-thin max-h-[52dvh] overflow-y-auto">
         {list.map((friend) => (
           <li key={friend._id} className="flex items-center gap-3 py-2">
             <Avatar src={friend.avatar} name={friend.username} size={36} presence={friend.online ? "online" : "offline"} />
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-semibold text-ink">{friend.username}</p>
-              <p className="truncate text-xs text-faint">{friend.online ? "Online" : "Offline"}</p>
+              <p className="truncate text-xs text-faint">{friend.online ? t("calls.online") : t("calls.offline")}</p>
             </div>
-            <IconButton size="sm" tone="accent" label={`Voice call ${friend.username}`} onClick={() => onCall(friend, "audio")}>
+            <IconButton size="sm" tone="accent" label={`${t("calls.voiceCall")} ${friend.username}`} onClick={() => onCall(friend, "audio")}>
               <Phone size={16} />
             </IconButton>
-            <IconButton size="sm" tone="accent" label={`Video call ${friend.username}`} onClick={() => onCall(friend, "video")}>
+            <IconButton size="sm" tone="accent" label={`${t("calls.videoCall")} ${friend.username}`} onClick={() => onCall(friend, "video")}>
               <Video size={16} />
             </IconButton>
           </li>
@@ -185,6 +189,7 @@ const CallPicker = ({ friends, onCall }) => {
 };
 
 const CallsPage = () => {
+  const { t } = useTranslation();
   const dispatch = useDispatch();
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = searchParams.get("tab") === "recordings" ? "recordings" : null;
@@ -211,13 +216,13 @@ const CallsPage = () => {
   const groups = useMemo(() => {
     const result = [];
     calls.forEach((call) => {
-      const label = dayLabel(call.startedAt);
+      const label = dayLabel(call.startedAt, t);
       const last = result[result.length - 1];
       if (last && last.label === label) last.calls.push(call);
       else result.push({ label, calls: [call] });
     });
     return result;
-  }, [calls]);
+  }, [calls, t]);
 
   const startCall = (peer, type) => {
     if (!peer?._id) return;
@@ -229,9 +234,9 @@ const CallsPage = () => {
 
   const askClear = () =>
     setConfirm({
-      title: "Clear call history?",
-      message: "This removes every call from your list. The other person's history is not changed.",
-      label: "Clear all",
+      title: t("calls.clearTitle"),
+      message: t("calls.clearHint"),
+      label: t("calls.clearAll"),
       run: () => dispatch(clearCallHistory()),
     });
 
@@ -244,17 +249,17 @@ const CallsPage = () => {
     <PageCard>
       <PageBody>
         <PageHeader
-          title="Calls"
-          subtitle="Your call history and saved recordings."
+          title={t("calls.title")}
+          subtitle={t("calls.subtitle")}
           actions={
             <>
               {!activeTab && calls.length > 0 && (
                 <Button size="sm" variant="ghost" startIcon={<Trash2 size={15} />} onClick={askClear}>
-                  Clear all
+                  {t("calls.clearAll")}
                 </Button>
               )}
-              <Button size="sm" className="lg:hidden" startIcon={<PhoneCall size={15} />} onClick={() => setPickerOpen(true)}>
-                New call
+              <Button size="sm" startIcon={<PhoneCall size={15} />} onClick={() => setPickerOpen(true)}>
+                {t("calls.newCall")}
               </Button>
             </>
           }
@@ -271,16 +276,37 @@ const CallsPage = () => {
             }
           }}
           tabs={[
-            { value: "all", label: "All calls" },
-            { value: "missed", label: "Missed" },
-            { value: "recordings", label: "Recordings" },
+            { value: "all", label: t("calls.all") },
+            { value: "missed", label: t("calls.missed") },
+            { value: "recordings", label: t("calls.recordings") },
           ]}
         />
 
         {activeTab === "recordings" ? (
           <RecordingsTab />
         ) : (
-          <div className="grid items-start gap-6 pt-3 lg:grid-cols-[minmax(0,1fr)_320px]">
+          <div className="pt-3">
+            {friends?.some((f) => f.online) && (
+              <div className="mb-4 flex items-center gap-2 overflow-x-auto rounded-2xl border border-line bg-elevated/50 px-3 py-2.5">
+                <span className="shrink-0 text-xs font-semibold text-muted">{t("calls.online")}:</span>
+                {friends
+                  .filter((f) => f.online)
+                  .slice(0, 8)
+                  .map((friend) => (
+                    <button
+                      key={friend._id}
+                      type="button"
+                      onClick={() => startCall(friend, "audio")}
+                      className="inline-flex shrink-0 items-center gap-2 rounded-full bg-surface py-1 pl-1 pr-3 text-xs font-medium text-ink ring-1 ring-line transition hover:ring-accent"
+                    >
+                      <Avatar src={friend.avatar} name={friend.username} size={22} presence="online" />
+                      <span>{friend.username}</span>
+                      <Phone size={12} className="text-accent" />
+                    </button>
+                  ))}
+              </div>
+            )}
+
             <div className="min-h-[300px] min-w-0">
               {error && <p className="p-3 text-sm text-danger">{error}</p>}
 
@@ -289,10 +315,10 @@ const CallsPage = () => {
                   <Spinner size={26} />
                 </div>
               ) : calls.length === 0 ? (
-                <EmptyState icon={<Phone size={24} />} title={filter === "missed" ? "No missed calls" : "No calls yet"}>
+                <EmptyState icon={<Phone size={24} />} title={filter === "missed" ? t("calls.noMissed") : t("calls.noCalls")}>
                   {filter === "missed"
-                    ? "Calls you didn't pick up will show here."
-                    : "Voice and video calls with your friends will appear here."}
+                    ? t("calls.missedHint")
+                    : t("calls.emptyHint")}
                 </EmptyState>
               ) : (
                 groups.map((group) => (
@@ -316,33 +342,28 @@ const CallsPage = () => {
               {hasMore && calls.length > 0 && (
                 <div className="flex justify-center py-3">
                   <Button variant="ghost" size="sm" loading={loadingMore} onClick={loadMore}>
-                    Load more
+                    {t("calls.loadMore")}
                   </Button>
                 </div>
               )}
             </div>
-
-            <aside className="mt-3 hidden rounded-2xl border border-line p-4 lg:block">
-              <h2 className="mb-3 text-sm font-bold text-ink">Start a call</h2>
-              <CallPicker friends={friends} onCall={startCall} />
-            </aside>
           </div>
         )}
       </PageBody>
 
-      <Modal open={pickerOpen} onClose={() => setPickerOpen(false)} title="Start a call" size="sm" mobileFull={false}>
+      <Modal open={pickerOpen} onClose={() => setPickerOpen(false)} title={t("calls.start")} size="sm" mobileFull={false}>
         <CallPicker friends={friends} onCall={startCall} />
       </Modal>
 
       <Menu open={Boolean(menu)} anchorEl={menu?.anchor} onClose={() => setMenu(null)} placement="bottom-end">
         <MenuItem icon={<Phone size={17} />} onClick={() => startCall(menu.call.peer, "audio")}>
-          Voice call
+          {t("calls.voiceCall")}
         </MenuItem>
         <MenuItem icon={<Video size={17} />} onClick={() => startCall(menu.call.peer, "video")}>
-          Video call
+          {t("calls.videoCall")}
         </MenuItem>
         <MenuItem icon={<Trash2 size={17} />} danger onClick={() => removeCall(menu.call)}>
-          Remove from history
+          {t("calls.remove")}
         </MenuItem>
       </Menu>
 

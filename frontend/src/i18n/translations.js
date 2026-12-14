@@ -1,10 +1,17 @@
+import chatStrings from "./strings/chat";
+import featureStrings from "./strings/features";
+import sidebarStrings from "./strings/sidebar";
+import messageStrings from "./strings/messages";
+import callStrings from "./strings/calls";
+import meetingStrings from "./strings/meetings";
+
 export const SUPPORTED_LANGUAGES = [
   { code: "en", label: "English", nativeLabel: "English" },
   { code: "hi", label: "Hindi", nativeLabel: "हिन्दी" },
   { code: "gu", label: "Gujarati", nativeLabel: "ગુજરાતી" },
 ];
 
-export const TRANSLATIONS = {
+const BASE = {
   en: {
     "nav.chats": "Chats",
     "nav.calls": "Calls",
@@ -95,4 +102,26 @@ export const TRANSLATIONS = {
     "chat.friends": "મિત્રો",
     "chat.archived": "આર્કાઇવ",
   },
+};
+
+// Newer strings are kept per area as `key: [english, hindi, gujarati]`, so a
+// missing language is easy to spot.
+const AREAS = [
+  chatStrings,
+  featureStrings,
+  sidebarStrings,
+  messageStrings,
+  callStrings,
+  meetingStrings,
+];
+
+const fromAreas = (index) =>
+  Object.fromEntries(
+    AREAS.flatMap((area) => Object.entries(area).map(([key, values]) => [key, values[index]])),
+  );
+
+export const TRANSLATIONS = {
+  en: { ...BASE.en, ...fromAreas(0) },
+  hi: { ...BASE.hi, ...fromAreas(1) },
+  gu: { ...BASE.gu, ...fromAreas(2) },
 };

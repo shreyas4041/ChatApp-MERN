@@ -141,6 +141,7 @@ const populateConversation = (query) =>
     })
     .populate("pinnedMessages.pinnedBy", SENDER_FIELDS)
     .populate("tasks.createdBy", SENDER_FIELDS)
+    .populate("tasks.assignee", SENDER_FIELDS)
     .populate({
       path: "userSettings.draftReplyTo",
       select: "content type fileName sender",

@@ -4,52 +4,102 @@
 
 /* ------------------------------------------------------------------------
    Vynora design tokens. Values are "R G B" triplets so Tailwind can add opacity.
-   Look: airy indigo-tinted canvas, deep midnight rail, crisp white panels,
-   electric indigo accent with high-contrast dark mode.
+   Defaults: Ivory (warm white + deep teal) in light mode,
+             Neutral Gray + Emerald in dark mode (zero purple/indigo tint).
    ------------------------------------------------------------------------ */
 :root {
-  --page: 214 218 252;      /* backdrop around the app window */
-  --frame: 18 20 34;        /* midnight indigo window + side rail */
-  --canvas: 248 249 255;    /* chat background */
-  --surface: 255 255 255;   /* panels */
-  --elevated: 238 240 253;  /* bubbles, search fields, hover */
-  --line: 226 229 246;
-  --ink: 20 22 42;
-  --muted: 98 102 134;
-  --faint: 152 156 186;
+  --page: 242 240 235;      /* warm neutral backdrop */
+  --frame: 20 20 22;        /* neutral dark rail */
+  --canvas: 250 248 245;    /* #FAF8F5 warm ivory */
+  --surface: 255 255 255;   /* crisp white panels */
+  --elevated: 243 242 239;  /* soft neutral gray bubbles & hover */
+  --line: 228 226 221;
+  --ink: 24 24 27;
+  --muted: 100 100 106;
+  --faint: 156 156 162;
   --danger: 225 54 78;
   --success: 16 163 107;
   --warn: 217 119 6;
   --orange: 249 115 82;     /* unread counters */
 
-  --accent: 79 70 229;      /* Vynora electric indigo (#4F46E5) */
+  --accent: 15 118 110;     /* deep editorial teal (#0F766E) */
   --on-accent: 255 255 255;
 }
 
 .dark {
-  --page: 17 19 36;
-  --frame: 9 10 20;
-  --canvas: 16 17 28;
-  --surface: 24 25 40;
-  --elevated: 35 37 58;
-  --line: 48 51 78;
-  --ink: 243 244 255;
-  --muted: 160 164 196;
-  --faint: 112 116 148;
+  --page: 9 9 11;           /* #09090B neutral near-black */
+  --frame: 12 12 14;        /* #0C0C0E neutral rail */
+  --canvas: 16 16 18;       /* #101012 neutral chat background */
+  --surface: 24 24 27;      /* #18181B neutral gray panels */
+  --elevated: 34 34 38;     /* #222226 neutral gray cards/bubbles */
+  --line: 46 46 52;         /* #2E2E34 neutral borders */
+  --ink: 244 244 245;       /* #F4F4F5 */
+  --muted: 161 161 170;     /* #A1A1AA */
+  --faint: 113 113 122;     /* #71717A */
   --danger: 251 113 133;
   --success: 52 211 153;
   --warn: 251 191 36;
   --orange: 251 146 112;
 
-  --accent: 129 140 248;    /* Vynora luminous indigo (#818CF8) */
-  --on-accent: 12 14 28;
+  --accent: 16 185 129;     /* emerald green (#10B981) */
+  --on-accent: 4 24 17;
 }
 
-/* Accent presets (light first, then the dark-mode variant). */
+/* Full-palette theme presets (light + dark). */
+[data-accent="emerald"] { --accent: 5 150 105; --on-accent: 255 255 255; }
+.dark[data-accent="emerald"] { --accent: 16 185 129; --on-accent: 4 24 17; }
+
+[data-accent="ivory"] { --accent: 15 118 110; --on-accent: 255 255 255; }
+.dark[data-accent="ivory"] { --accent: 45 212 191; --on-accent: 4 36 33; }
+
+[data-accent="blue"] {
+  --page: 222 232 248;
+  --frame: 12 20 38;
+  --canvas: 245 248 255;
+  --elevated: 232 239 252;
+  --line: 214 224 242;
+  --accent: 37 99 235;
+  --on-accent: 255 255 255;
+}
+.dark[data-accent="blue"] {
+  --page: 8 13 24;
+  --frame: 9 15 28;
+  --canvas: 11 18 32;
+  --surface: 17 26 46;
+  --elevated: 24 36 62;
+  --line: 38 54 88;
+  --ink: 239 245 255;
+  --muted: 148 168 200;
+  --faint: 98 118 152;
+  --accent: 56 189 248;
+  --on-accent: 6 20 36;
+}
+
+[data-accent="gold"] {
+  --page: 238 232 220;
+  --frame: 22 20 18;
+  --canvas: 250 247 240;
+  --elevated: 240 234 222;
+  --line: 224 215 198;
+  --accent: 166 124 30;
+  --on-accent: 255 255 255;
+}
+.dark[data-accent="gold"] {
+  --page: 12 11 10;
+  --frame: 14 13 12;
+  --canvas: 18 17 16;
+  --surface: 26 24 22;
+  --elevated: 38 35 32;
+  --line: 58 53 46;
+  --ink: 248 244 236;
+  --muted: 174 166 152;
+  --faint: 118 112 100;
+  --accent: 229 193 88;
+  --on-accent: 24 18 4;
+}
+
 [data-accent="aurora"] { --accent: 13 148 136; --on-accent: 255 255 255; }
 .dark[data-accent="aurora"] { --accent: 45 212 191; --on-accent: 4 36 33; }
-[data-accent="emerald"] { --accent: 5 150 105; --on-accent: 255 255 255; }
-.dark[data-accent="emerald"] { --accent: 52 211 153; --on-accent: 4 36 27; }
 [data-accent="sky"] { --accent: 2 132 199; --on-accent: 255 255 255; }
 .dark[data-accent="sky"] { --accent: 56 189 248; --on-accent: 4 32 48; }
 [data-accent="rose"] { --accent: 225 29 72; --on-accent: 255 255 255; }
@@ -66,7 +116,8 @@
   }
 
   body {
-    @apply bg-canvas font-sans text-ink antialiased;
+    @apply bg-canvas font-sans text-sm text-ink antialiased sm:text-[15px];
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     -webkit-tap-highlight-color: transparent;
     overscroll-behavior: none;
   }

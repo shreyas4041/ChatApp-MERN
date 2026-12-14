@@ -17,6 +17,13 @@ const { SENDER_FIELDS, idOf, isMember } = require("../utils/conversationService"
 const { isValidObjectId, isNonEmptyString } = require("../utils/validation");
 const { buildMeetingIcs } = require("../utils/ics");
 const { createSfuSession } = require("../services/sfuService");
+const {
+  MAX_CHAT_LENGTH,
+  canReadChat,
+  loadChatHistory,
+  postChatMessage,
+  listChats,
+} = require("../services/meetingChatService");
 
 const MAX_INVITEES = 20;
 const LETTERS = "abcdefghijkmnopqrstuvwxyz"; // no "l": easy to misread
@@ -480,4 +487,51 @@ exports.getSfuToken = async (req, res) => {
   }
   const session = createSfuSession(code, req.user);
   res.json(session);
+};
+
+// GET /api/meetings/chats
+exports.listMeetingChats = async (req, res) => {
+  res.json(await listChats(req.user._id));
+};
+
+// The meeting named in the URL, if this person may read its chat.
+const findReadableMeeting = async (req, res) => {
+  const code = normalizeCode(req.params.code);
+  if (!code) {
+    res.status(400).json({ message: "Invalid meeting code" });
+    return null;
+  }
+  const meeting = await Meeting.findOne({ code });
+  if (!meeting) {
+    res.status(404).json({ message: "Meeting not found" });
+    return null;
+  }
+  if (!(await canReadChat(meeting, req.user._id))) {
+    res.status(403).json({ message: "You were not part of this meeting" });
+    return null;
+  }
+  return meeting;
+};
+
+// GET /api/meetings/:code/chat
+exports.getMeetingChat = async (req, res) => {
+  const meeting = await findReadableMeeting(req, res);
+  if (!meeting) return;
+  res.json({
+    code: meeting.code,
+    title: meeting.title,
+    status: meeting.status,
+    messages: await loadChatHistory(meeting),
+  });
+};
+
+// POST /api/meetings/:code/chat  { text }
+exports.postMeetingChat = async (req, res) => {
+  const meeting = await findReadableMeeting(req, res);
+  if (!meeting) return;
+  const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
+  if (!text || text.length > MAX_CHAT_LENGTH) {
+    return res.status(400).json({ message: `Write a message of up to ${MAX_CHAT_LENGTH} characters` });
+  }
+  res.status(201).json(await postChatMessage(meeting, req.user._id, text));
 };

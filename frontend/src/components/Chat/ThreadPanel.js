@@ -9,6 +9,7 @@ import MentionList, { useMentionCandidates } from "./MentionList";
 import useCustomEmojis from "../../hooks/useCustomEmojis";
 import { mentionQueryAt } from "../../utils/mentions";
 import { sendMessageAction, uploadFileAction } from "../../redux/actions/chatActions";
+import { compressImage } from "../../utils/imageCompression";
 import { closeThread } from "../../redux/actions/threadActions";
 import { isAdminOf } from "../../utils/chat";
 import { IconButton, Popover, Spinner } from "../ui";
@@ -59,7 +60,7 @@ const ThreadComposer = ({ conversation, rootId }) => {
             const files = Array.from(e.target.files || []).slice(0, 10);
             e.target.value = "";
             for (const file of files) {
-              await dispatch(uploadFileAction(file, conversation._id, { threadRoot: rootId }));
+              await dispatch(uploadFileAction(await compressImage(file), conversation._id, { threadRoot: rootId }));
             }
           }}
         />

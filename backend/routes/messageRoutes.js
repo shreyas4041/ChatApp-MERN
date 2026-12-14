@@ -15,6 +15,7 @@ const {
   createPoll,
   votePoll,
   closePoll,
+  getMyPollVote,
   scheduleMessage,
   listScheduledMessages,
   cancelScheduledMessage,
@@ -52,6 +53,7 @@ router.post("/:messageId/reaction", protect, messageMutationLimiter, addReaction
 router.delete("/:messageId/reaction", protect, messageMutationLimiter, removeReaction);
 router.post("/:messageId/star", protect, messageMutationLimiter, toggleStarMessage);
 router.post("/:messageId/poll/vote", protect, messageMutationLimiter, votePoll);
+router.get("/:messageId/poll/my-vote", protect, getMyPollVote);
 router.post("/:messageId/poll/close", protect, messageMutationLimiter, closePoll);
 router.post("/:messageId/translate", protect, messageMutationLimiter, translateMessage);
 router.put("/:messageId/transcript", protect, messageMutationLimiter, saveMessageTranscript);

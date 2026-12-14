@@ -25,11 +25,13 @@ import {
 } from "lucide-react";
 import api from "../../api";
 import { saveConversationDraft } from "../../redux/actions/chatActions";
-import { loadLocalDraft, saveLocalDraft } from "../../utils/drafts";
+import { DRAFT_DISCARDED, loadLocalDraft, saveLocalDraft } from "../../utils/drafts";
 import { IconButton, Menu, MenuItem, Popover, Tabs, cn } from "../ui";
 import VoicePlayer from "./VoicePlayer";
 import MentionList, { useMentionCandidates } from "./MentionList";
 import { mentionQueryAt } from "../../utils/mentions";
+import { compressImage, isCompressible } from "../../utils/imageCompression";
+import { useTranslation } from "../../i18n";
 
 const fileIconFor = (file) => {
   const type = file?.type || "";
@@ -49,6 +51,7 @@ const MAX_FILES = 10;
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 
 const useVoiceRecorder = (onDone) => {
+  const { t } = useTranslation();
   const [recording, setRecording] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [levels, setLevels] = useState(() => Array(WAVE_BARS).fill(0.18));
@@ -90,7 +93,7 @@ const useVoiceRecorder = (onDone) => {
   const start = async () => {
     if (recording) return;
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
-      toast.error("Voice messages need a modern browser on HTTPS or localhost.");
+      toast.error(t("compose.noVoiceSupport"));
       return;
     }
     try {
@@ -185,7 +188,7 @@ const useVoiceRecorder = (onDone) => {
       setLevels(Array(WAVE_BARS).fill(0.18));
       setRecording(true);
     } catch (e) {
-      toast.error("Microphone permission is needed to record.");
+      toast.error(t("compose.micNeeded"));
     }
   };
 
@@ -247,6 +250,8 @@ const MessageInput = React.forwardRef(({
   const currentUser = useSelector((state) => state.auth.user);
   const [message, setMessage] = useState("");
   const [stagedFiles, setStagedFiles] = useState([]);
+  const [keepOriginal, setKeepOriginal] = useState(false);
+  const { t } = useTranslation();
   const [emojiAnchor, setEmojiAnchor] = useState(null);
   const [plusAnchor, setPlusAnchor] = useState(null);
   const [pickerTab, setPickerTab] = useState("emoji");
@@ -267,10 +272,10 @@ const MessageInput = React.forwardRef(({
     if (disabled) return;
     const incoming = Array.from(list || []);
     const small = incoming.filter((f) => f.size <= MAX_FILE_BYTES);
-    if (small.length < incoming.length) toast.warning("Files over 25 MB were skipped.");
+    if (small.length < incoming.length) toast.warning(t("compose.tooLarge"));
     setStagedFiles((current) => {
       const next = [...current, ...small];
-      if (next.length > MAX_FILES) toast.warning(`You can send ${MAX_FILES} files at a time.`);
+      if (next.length > MAX_FILES) toast.warning(t("compose.maxFiles", { count: MAX_FILES }));
       return next.slice(0, MAX_FILES);
     });
   };
@@ -314,6 +319,12 @@ const MessageInput = React.forwardRef(({
     setMentionQuery(null);
     setStagedFiles([]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [convId]);
+
+  useEffect(() => {
+    const onDiscard = (e) => e.detail === convId && setMessage("");
+    window.addEventListener(DRAFT_DISCARDED, onDiscard);
+    return () => window.removeEventListener(DRAFT_DISCARDED, onDiscard);
   }, [convId]);
 
   // Persist draft locally immediately & sync to backend (debounced).
@@ -424,7 +435,9 @@ const MessageInput = React.forwardRef(({
     }
     textareaRef.current?.focus();
     // One after another, so they arrive in order.
-    for (const file of files) await onFileUpload(file);
+    const original = keepOriginal;
+    setKeepOriginal(false);
+    for (const file of files) await onFileUpload(original ? file : await compressImage(file));
   };
 
   const handleKeyDown = (e) => {
@@ -464,7 +477,7 @@ const MessageInput = React.forwardRef(({
   const hasContent = Boolean(message.trim() || stagedFiles.length);
 
   return (
-    <div className="relative shrink-0 px-2 pb-[max(8px,env(safe-area-inset-bottom))] pt-1 sm:px-4 sm:pb-4">
+    <div className="relative mx-auto w-full max-w-4xl shrink-0 px-2 pb-[max(8px,env(safe-area-inset-bottom))] pt-1 sm:px-4 sm:pb-4">
       <MentionList candidates={mentionCandidates} onPick={insertMention} />
 
       {commandHints.length > 0 && (
@@ -491,13 +504,13 @@ const MessageInput = React.forwardRef(({
           <Reply size={16} className="shrink-0 text-accent" />
           <div className="min-w-0 flex-1">
             <p className="text-xs font-semibold text-accent">
-              Replying to @{replyTo.sender?.username || "user"}
+              {t("compose.replyingTo", { name: replyTo.sender?.username || "user" })}
             </p>
             <p className="truncate text-xs text-muted">
               {replyTo.content || replyTo.fileName || `[${replyTo.type}]`}
             </p>
           </div>
-          <IconButton size="sm" label="Cancel reply" onClick={onCancelReply}>
+          <IconButton size="sm" label={t("compose.cancelReply")} onClick={onCancelReply}>
             <X size={15} />
           </IconButton>
         </div>
@@ -518,7 +531,7 @@ const MessageInput = React.forwardRef(({
                 </div>
                 <IconButton
                   size="sm"
-                  label="Remove attachment"
+                  label={t("compose.removeAttachment")}
                   onClick={() => setStagedFiles((list) => list.filter((_, i) => i !== index))}
                 >
                   <X size={16} />
@@ -529,9 +542,21 @@ const MessageInput = React.forwardRef(({
         </ul>
       )}
 
+      {stagedFiles.some(isCompressible) && (
+        <label className="mb-2 flex cursor-pointer items-center gap-2 px-1 text-xs text-muted">
+          <input
+            type="checkbox"
+            checked={keepOriginal}
+            onChange={(e) => setKeepOriginal(e.target.checked)}
+            className="h-4 w-4 accent-[rgb(var(--accent))]"
+          />
+          {t("upload.original")}
+        </label>
+      )}
+
       {voice.recording ? (
         <div className="flex min-h-[52px] items-center gap-2.5 rounded-2xl bg-elevated px-3">
-          <IconButton size="sm" tone="danger" label="Discard recording" onClick={voice.cancel}>
+          <IconButton size="sm" tone="danger" label={t("compose.discardRecording")} onClick={voice.cancel}>
             <Trash2 size={18} />
           </IconButton>
           <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-danger" />
@@ -547,22 +572,22 @@ const MessageInput = React.forwardRef(({
               />
             ))}
           </div>
-          <IconButton size="sm" label="Stop and preview" onClick={voice.stopForPreview}>
+          <IconButton size="sm" label={t("compose.stopPreview")} onClick={voice.stopForPreview}>
             <Square size={15} />
           </IconButton>
-          <IconButton tone="solid" label="Send voice message" onClick={voice.send}>
+          <IconButton tone="solid" label={t("compose.sendVoice")} onClick={voice.send}>
             <SendHorizontal size={18} />
           </IconButton>
         </div>
       ) : voice.preview ? (
         <div className="flex min-h-[52px] items-center gap-2.5 rounded-2xl bg-elevated px-3 py-1.5">
-          <IconButton size="sm" tone="danger" label="Discard voice message" onClick={voice.cancel}>
+          <IconButton size="sm" tone="danger" label={t("compose.discardVoice")} onClick={voice.cancel}>
             <Trash2 size={18} />
           </IconButton>
           <div className="min-w-0 flex-1 overflow-x-auto">
             <VoicePlayer src={voice.preview.url} seed="voice-preview" own={false} />
           </div>
-          <IconButton tone="solid" label="Send voice message" onClick={voice.sendPreview}>
+          <IconButton tone="solid" label={t("compose.sendVoice")} onClick={voice.sendPreview}>
             <SendHorizontal size={18} />
           </IconButton>
         </div>
@@ -572,14 +597,14 @@ const MessageInput = React.forwardRef(({
           className={cn("flex min-h-[52px] items-end gap-1 rounded-2xl bg-elevated px-2 py-1.5", disabled && "opacity-60")}
         >
           <IconButton
-            label="More actions"
+            label={t("compose.moreActions")}
             disabled={disabled}
             onClick={(e) => setPlusAnchor(e.currentTarget)}
           >
             <Plus size={20} strokeWidth={1.8} />
           </IconButton>
           <IconButton
-            label={disabled ? disabledReason || "Attachments disabled" : "Attach file"}
+            label={disabled ? disabledReason || t("compose.attachDisabled") : t("compose.attach")}
             disabled={disabled}
             onClick={() => fileInputRef.current?.click()}
           >
@@ -607,22 +632,22 @@ const MessageInput = React.forwardRef(({
             disabled={disabled}
             placeholder={
               disabled
-                ? disabledReason || "You can't message this user"
+                ? disabledReason || t("compose.cantMessage")
                 : conversation?.isGroupChat
-                  ? "Message (type @ to mention)"
-                  : "Your message"
+                  ? t("compose.placeholderGroup")
+                  : t("compose.placeholder")
             }
-            aria-label="Message"
+            aria-label={t("compose.messageLabel")}
             className="max-h-[132px] min-h-[40px] min-w-0 flex-1 resize-none bg-transparent py-2.5 text-sm leading-5 text-ink outline-none placeholder:text-faint focus-visible:ring-0"
           />
 
-          <IconButton label="Emoji, GIFs & stickers" disabled={disabled} onClick={(e) => setEmojiAnchor(e.currentTarget)}>
+          <IconButton label={t("compose.emojiButton")} disabled={disabled} onClick={(e) => setEmojiAnchor(e.currentTarget)}>
             <Smile size={20} strokeWidth={1.8} />
           </IconButton>
           {!hasContent && (
             <IconButton
-              label="Hold or tap to record voice message"
-              title="Hold to record, release to send (or tap for hands-free)"
+              label={t("compose.recordLabel")}
+              title={t("compose.recordHint")}
               disabled={disabled}
               onPointerDown={() => {
                 if (disabled || voice.recording) return;
@@ -635,7 +660,7 @@ const MessageInput = React.forwardRef(({
           )}
           <button
             type="submit"
-            aria-label="Send message"
+            aria-label={t("compose.sendLabel")}
             disabled={disabled || !hasContent}
             className={cn(
               "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition",
@@ -644,7 +669,7 @@ const MessageInput = React.forwardRef(({
                 : "text-faint",
             )}
           >
-            <span className="hidden sm:inline">Send</span>
+            <span className="hidden sm:inline">{t("compose.send")}</span>
             <SendHorizontal size={16} strokeWidth={1.8} />
           </button>
         </form>
@@ -652,16 +677,16 @@ const MessageInput = React.forwardRef(({
 
       <Menu open={Boolean(plusAnchor)} anchorEl={plusAnchor} onClose={() => setPlusAnchor(null)} placement="top-start">
         <MenuItem icon={<BarChart3 size={17} />} onClick={() => onOpenPoll?.()}>
-          Create poll
+          {t("compose.createPoll")}
         </MenuItem>
         <MenuItem icon={<Clock size={17} />} onClick={() => onOpenSchedule?.(message)}>
-          Schedule message
+          {t("compose.schedule")}
         </MenuItem>
         <MenuItem icon={<MapPin size={17} />} onClick={() => onOpenShare?.("location")}>
-          Share location
+          {t("compose.shareLocation")}
         </MenuItem>
         <MenuItem icon={<Contact size={17} />} onClick={() => onOpenShare?.("contact")}>
-          Share contact
+          {t("compose.shareContact")}
         </MenuItem>
       </Menu>
 
@@ -673,9 +698,9 @@ const MessageInput = React.forwardRef(({
             value={pickerTab}
             onChange={setPickerTab}
             tabs={[
-              { value: "emoji", label: "Emoji" },
+              { value: "emoji", label: t("compose.emoji") },
               { value: "gif", label: "GIFs" },
-              { value: "sticker", label: "Stickers" },
+              { value: "sticker", label: t("compose.stickers") },
             ]}
           />
           {pickerTab === "emoji" ? (
@@ -685,7 +710,7 @@ const MessageInput = React.forwardRef(({
               <input
                 value={gifQuery}
                 onChange={(e) => setGifQuery(e.target.value)}
-                placeholder={pickerTab === "gif" ? "Search GIFs..." : "Search stickers..."}
+                placeholder={pickerTab === "gif" ? t("compose.searchGifs") : t("compose.searchStickers")}
                 className="h-9 rounded-xl bg-elevated px-3 text-sm text-ink outline-none placeholder:text-faint"
               />
               {pickerTab === "gif" ? (

@@ -11,6 +11,7 @@ import {
   THREAD_LOADED,
   CLOSE_THREAD,
 } from "../types";
+import { SHOW_CHAT_EVENT } from "../../utils/chat";
 
 export const openThread = (rootId, conversationId) => async (dispatch) => {
   dispatch({ type: OPEN_THREAD, payload: { rootId, conversationId } });
@@ -37,6 +38,7 @@ export const goToMessage = (message, navigate) => async (dispatch, getState) => 
     return;
   }
   navigate?.("/chat");
+  window.dispatchEvent(new Event(SHOW_CHAT_EVENT));
   if (getState().chat.activeConversation?._id !== conversationId) {
     dispatch(setActiveConversation(conversation));
   }

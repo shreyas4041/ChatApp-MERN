@@ -34,6 +34,7 @@ import { clearCallStateAction, initiateCallAction } from "../../redux/actions/ca
 import callerRinging from "../../assets/sounds/caller_ringing.mp3";
 import incomingRinging from "../../assets/sounds/incoming_ringing.mp3";
 import callEndedSound from "../../assets/sounds/call_ended.mp3";
+import { useTranslation } from "../../i18n";
 
 const nameOf = (user) =>
   [user?.firstName, user?.lastName].filter(Boolean).join(" ") || user?.username || "Unknown";
@@ -103,18 +104,19 @@ const ControlButton = ({ label, onClick, disabled, active, tone, large, children
 );
 
 const END_TITLES = {
-  ended: "Call ended",
-  rejected: "Call declined",
-  busy: "Line busy",
-  offline: "Unavailable",
-  timeout: "No answer",
-  connection_lost: "Connection lost",
-  connect_timeout: "Couldn't connect",
-  error: "Call failed",
+  ended: "call.ended",
+  rejected: "call.declined",
+  busy: "call.lineBusy",
+  offline: "call.unavailable",
+  timeout: "call.noAnswer",
+  connection_lost: "call.connectionLost",
+  connect_timeout: "call.couldNotConnect",
+  error: "call.failed",
 };
 
 // Shown after a call finishes, with a one-tap "Call again".
 const CallEndCard = () => {
+  const { t } = useTranslation();
   const dispatch = useDispatch();
   const endInfo = useSelector((state) => state.call.endInfo);
   const currentUser = useSelector((state) => state.auth.user);
@@ -140,14 +142,14 @@ const CallEndCard = () => {
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Call finished"
+      aria-label={t("call.finished")}
       className="fixed inset-0 z-[1500] grid place-items-center bg-black/80 p-4 backdrop-blur-sm"
     >
       <div className="w-full max-w-sm animate-pop rounded-3xl border border-white/10 bg-[#141416] p-7 text-center text-white shadow-float">
         <div className="mx-auto mb-4 w-fit">
           <Avatar src={endInfo.peer?.avatar} name={nameOf(endInfo.peer)} size={72} />
         </div>
-        <h2 className="mb-1 text-xl font-semibold">{END_TITLES[endInfo.type] || "Call ended"}</h2>
+        <h2 className="mb-1 text-xl font-semibold">{t(END_TITLES[endInfo.type] || "call.ended")}</h2>
         <p className="mb-6 text-sm text-white/70">{endInfo.message}</p>
         <div className="flex gap-3">
           <Button
@@ -156,7 +158,7 @@ const CallEndCard = () => {
             className="flex-1 !bg-white/10 !text-white hover:!bg-white/20"
             onClick={() => dispatch(clearCallStateAction())}
           >
-            Close
+            {t("call.close")}
           </Button>
           {endInfo.peer?._id && (
             <Button
@@ -165,7 +167,7 @@ const CallEndCard = () => {
               startIcon={endInfo.callType === "video" ? <Video size={17} /> : <Phone size={17} />}
               onClick={callAgain}
             >
-              Call again
+              {t("call.again")}
             </Button>
           )}
         </div>
@@ -175,6 +177,7 @@ const CallEndCard = () => {
 };
 
 const CallModal = () => {
+  const { t } = useTranslation();
   const engine = useCallEngine();
   const { call, active, peer, currentUser, status, duration, notice, media } = engine;
   const { localStream, remoteStream } = engine;
@@ -192,9 +195,9 @@ const CallModal = () => {
       : call.heldCall.caller
     : null;
   const holdLabel = call.onHold
-    ? "Call on hold"
+    ? t("call.onHold")
     : call.peerOnHold
-      ? `${peerName} placed this call on hold`
+      ? t("call.peerHeld", { name: peerName })
       : null;
 
   useSound(incomingRinging, incoming);
@@ -218,20 +221,20 @@ const CallModal = () => {
     (!peerMedia.cameraOff || peerMedia.sharingScreen);
 
   const statusText = incoming
-    ? `Incoming ${call.callType === "video" ? "video" : "voice"} call…`
+    ? t("call.incomingKind", { kind: t(call.callType === "video" ? "calls.kindVideo" : "calls.kindVoice") })
     : {
-        idle: "Calling…",
-        preparing: "Getting your microphone ready…",
-        ringing: "Ringing…",
-        connecting: "Connecting…",
-        connected: "Connected",
-        reconnecting: "Reconnecting…",
+        idle: t("call.calling"),
+        preparing: t("call.gettingMic"),
+        ringing: t("call.ringing"),
+        connecting: t("call.connecting"),
+        connected: t("call.connected"),
+        reconnecting: t("call.reconnecting"),
       }[status];
 
   const sharingLabel = media.sharingScreen
-    ? "You're sharing your screen"
+    ? t("call.youSharing")
     : peerMedia.sharingScreen
-      ? `${peerName} is sharing their screen`
+      ? t("call.peerSharing", { name: peerName })
       : null;
 
   // Remote sound lives in one element that survives minimising.
@@ -251,13 +254,13 @@ const CallModal = () => {
         {remoteAudio}
         <div
           role="dialog"
-          aria-label="Ongoing call"
+          aria-label={t("call.ongoing")}
           className="fixed bottom-24 right-3 z-[1450] w-64 overflow-hidden rounded-2xl border border-white/10 bg-[#141416] text-white shadow-float md:bottom-5 md:right-5"
         >
           <button
             type="button"
             onClick={() => setMinimized(false)}
-            aria-label="Return to call"
+            aria-label={t("call.return")}
             className="relative grid h-32 w-full place-items-center bg-black"
           >
             {remoteVideoVisible ? (
@@ -277,7 +280,7 @@ const CallModal = () => {
             <button
               type="button"
               onClick={engine.toggleMute}
-              aria-label={media.muted ? "Unmute" : "Mute"}
+              aria-label={media.muted ? t("call.unmute") : t("call.mute")}
               className={cn("grid h-9 w-9 place-items-center rounded-full", media.muted ? "bg-white text-black" : "bg-white/15")}
             >
               {media.muted ? <MicOff size={17} /> : <Mic size={17} />}
@@ -285,7 +288,7 @@ const CallModal = () => {
             <button
               type="button"
               onClick={engine.hangUp}
-              aria-label="End call"
+              aria-label={t("call.end")}
               className="grid h-9 w-9 place-items-center rounded-full bg-red-500"
             >
               <PhoneOff size={17} />
@@ -301,7 +304,7 @@ const CallModal = () => {
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Call"
+      aria-label={t("call.label")}
       className="fixed inset-0 z-[1500] flex flex-col items-center justify-center overflow-hidden bg-[#08080a] text-white"
     >
       {remoteAudio}
@@ -343,7 +346,7 @@ const CallModal = () => {
             )}
             {call.isCallInProgress && peerMedia.muted && (
               <p className="mt-3 flex items-center gap-1.5 text-sm text-white/60">
-                <MicOff size={14} /> {peerName} is muted
+                <MicOff size={14} /> {peerName} {t("call.isMuted")}
               </p>
             )}
           </div>
@@ -356,8 +359,8 @@ const CallModal = () => {
           <button
             type="button"
             onClick={() => setMinimized(true)}
-            aria-label="Minimise call"
-            title="Minimise"
+            aria-label={t("call.minimiseCall")}
+            title={t("call.minimise")}
             className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-black/40 hover:bg-black/60"
           >
             <Minimize2 size={18} />
@@ -377,7 +380,7 @@ const CallModal = () => {
                   onClick={engine.toggleScreenShare}
                   className="shrink-0 rounded-full bg-on-accent/20 px-2.5 py-0.5 text-xs font-bold hover:bg-on-accent/30"
                 >
-                  Stop
+                  {t("call.stop")}
                 </button>
               )}
             </div>
@@ -392,7 +395,7 @@ const CallModal = () => {
             </div>
           )}
           {status === "reconnecting" && remoteVideoVisible && (
-            <div className="rounded-full bg-amber-500 px-3 py-1 text-xs font-semibold text-black">Reconnecting…</div>
+            <div className="rounded-full bg-amber-500 px-3 py-1 text-xs font-semibold text-black">{t("call.reconnecting")}</div>
           )}
           {engine.recording && (
             <div className="flex items-center gap-1.5 rounded-full bg-red-600/90 px-3 py-1 font-mono text-xs font-semibold text-white">
@@ -410,7 +413,7 @@ const CallModal = () => {
                   onClick={engine.toggleHold}
                   className="rounded-full bg-black/15 px-2 py-0.5 text-[11px] font-bold hover:bg-black/25"
                 >
-                  Resume
+                  {t("call.resume")}
                 </button>
               )}
             </div>
@@ -418,13 +421,13 @@ const CallModal = () => {
           {heldPeer && (
             <div className="flex items-center gap-2.5 rounded-full border border-white/20 bg-black/70 px-3.5 py-1.5 text-xs backdrop-blur">
               <Pause size={13} className="text-amber-400" />
-              <span className="max-w-[140px] truncate">On hold: {nameOf(heldPeer)}</span>
+              <span className="max-w-[140px] truncate">{t("call.heldLabel")} {nameOf(heldPeer)}</span>
               <button
                 type="button"
                 onClick={engine.swapHeldCall}
                 className="inline-flex items-center gap-1 rounded-full bg-accent px-2.5 py-0.5 font-semibold text-on-accent hover:brightness-110"
               >
-                <ArrowLeftRight size={11} /> Swap
+                <ArrowLeftRight size={11} /> {t("call.swap")}
               </button>
             </div>
           )}
@@ -437,10 +440,12 @@ const CallModal = () => {
               />
               <div className="text-left">
                 <p className="text-xs font-semibold text-white">
-                  {nameOf(call.waitingCall.from)} is calling
+                  {nameOf(call.waitingCall.from)} {t("call.isCalling")}
                 </p>
                 <p className="text-[11px] text-white/60">
-                  Incoming {call.waitingCall.callType || "voice"} call
+                  {t("calls.incomingKind", {
+                    kind: t(call.waitingCall.callType === "video" ? "calls.kindVideo" : "calls.kindVoice"),
+                  })}
                 </p>
               </div>
               <div className="flex items-center gap-1.5">
@@ -449,14 +454,14 @@ const CallModal = () => {
                   onClick={engine.declineWaitingCall}
                   className="rounded-full bg-red-500/20 px-3 py-1 text-xs font-semibold text-red-300 hover:bg-red-500/35"
                 >
-                  Decline
+                  {t("call.decline")}
                 </button>
                 <button
                   type="button"
                   onClick={engine.acceptWaitingCall}
                   className="rounded-full bg-emerald-500 px-3 py-1 text-xs font-semibold text-white hover:bg-emerald-600"
                 >
-                  Hold & Answer
+                  {t("call.holdAnswer")}
                 </button>
               </div>
             </div>
@@ -481,7 +486,7 @@ const CallModal = () => {
       {!incoming && !localStream && call.isCallInProgress && (
         <div className="absolute bottom-40 right-4 z-20 flex h-28 w-24 flex-col items-center justify-center gap-1.5 rounded-2xl border border-white/15 bg-white/10 backdrop-blur">
           <Avatar src={currentUser?.avatar} name={currentUser?.username} size={40} />
-          <span className="text-xs font-medium">You</span>
+          <span className="text-xs font-medium">{t("call.you")}</span>
         </div>
       )}
 
@@ -489,17 +494,17 @@ const CallModal = () => {
       <div className="absolute inset-x-0 bottom-0 z-30 flex flex-wrap items-end justify-center gap-5 bg-gradient-to-t from-black/75 to-transparent px-4 pb-[max(28px,env(safe-area-inset-bottom))] pt-16 sm:gap-7">
         {incoming ? (
           <>
-            <ControlButton label="Decline" onClick={engine.hangUp} tone="danger" large>
+            <ControlButton label={t("call.decline")} onClick={engine.hangUp} tone="danger" large>
               <PhoneOff size={28} />
             </ControlButton>
-            <ControlButton label="Accept call" onClick={engine.accept} tone="accept" large>
+            <ControlButton label={t("call.accept")} onClick={engine.accept} tone="accept" large>
               {call.callType === "video" ? <Video size={28} /> : <Phone size={28} />}
             </ControlButton>
           </>
         ) : (
           <>
             <ControlButton
-              label={media.muted ? "Unmute" : "Mute"}
+              label={media.muted ? t("call.unmute") : t("call.mute")}
               onClick={engine.toggleMute}
               disabled={!engine.hasMic}
               active={media.muted}
@@ -507,7 +512,7 @@ const CallModal = () => {
               {media.muted ? <MicOff size={24} /> : <Mic size={24} />}
             </ControlButton>
             <ControlButton
-              label={media.cameraOff ? "Start video" : "Stop video"}
+              label={media.cameraOff ? t("call.startVideo") : t("call.stopVideo")}
               onClick={engine.toggleCamera}
               disabled={status === "preparing" || status === "idle"}
               active={media.cameraOff}
@@ -515,7 +520,7 @@ const CallModal = () => {
               {media.cameraOff ? <VideoOff size={24} /> : <Video size={24} />}
             </ControlButton>
             <ControlButton
-              label={media.sharingScreen ? "Stop sharing" : "Share screen"}
+              label={media.sharingScreen ? t("call.stopSharing") : t("call.shareScreen")}
               onClick={engine.toggleScreenShare}
               disabled={!call.isCallInProgress}
               active={media.sharingScreen}
@@ -539,7 +544,7 @@ const CallModal = () => {
               </ControlButton>
             )}
             <ControlButton
-              label={engine.blurEnabled ? "Blur off" : "Blur bg"}
+              label={engine.blurEnabled ? t("call.blurOff") : t("call.blurBg")}
               onClick={engine.toggleBackgroundBlur}
               disabled={media.cameraOff}
               active={engine.blurEnabled}
@@ -547,7 +552,7 @@ const CallModal = () => {
               <Sparkles size={22} />
             </ControlButton>
             <ControlButton
-              label={engine.recording ? "Stop rec" : "Record"}
+              label={engine.recording ? t("call.stopRec") : t("call.record")}
               onClick={engine.toggleRecording}
               disabled={!call.isCallInProgress}
               active={engine.recording}
@@ -555,7 +560,7 @@ const CallModal = () => {
               {engine.recording ? <Square size={20} /> : <CircleDot size={22} />}
             </ControlButton>
             <ControlButton
-              label={call.onHold ? "Resume" : "Hold"}
+              label={call.onHold ? t("call.resume") : t("call.hold")}
               onClick={engine.toggleHold}
               disabled={!call.isCallInProgress}
               active={call.onHold}
@@ -563,24 +568,24 @@ const CallModal = () => {
               {call.onHold ? <Play size={22} /> : <Pause size={22} />}
             </ControlButton>
             {call.heldCall && (
-              <ControlButton label="Swap" onClick={engine.swapHeldCall}>
+              <ControlButton label={t("call.swap")} onClick={engine.swapHeldCall}>
                 <ArrowLeftRight size={22} />
               </ControlButton>
             )}
             <ControlButton
-              label="Add"
+              label={t("call.add")}
               onClick={() => setAddOpen(true)}
               disabled={!call.isCallInProgress}
             >
               <UserPlus size={22} />
             </ControlButton>
             <ControlButton
-              label="Devices"
+              label={t("call.devices")}
               onClick={() => setDevicesOpen(true)}
             >
               <SlidersHorizontal size={20} />
             </ControlButton>
-            <ControlButton label="End call" onClick={engine.hangUp} tone="danger" large>
+            <ControlButton label={t("call.end")} onClick={engine.hangUp} tone="danger" large>
               <PhoneOff size={28} />
             </ControlButton>
           </>
@@ -595,7 +600,7 @@ const CallModal = () => {
           try {
             await engine.escalateToGroupCall(ids);
           } catch (err) {
-            toast.error(err?.response?.data?.message || "Could not add users to call.");
+            toast.error(err?.response?.data?.message || t("call.addFailed"));
           }
         }}
       />

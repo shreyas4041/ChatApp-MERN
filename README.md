@@ -15,10 +15,10 @@ A full-stack real-time messaging, workspace collaboration, and WebRTC audio/vide
 
 | Feature Area | What It Includes | Key Screens / Routes |
 | :--- | :--- | :--- |
-| **1:1 & Group Chat** | Real-time Socket.IO messaging, replies, threaded discussions, forwarding, editing, typing indicators, `@mentions`, pinned & starred messages, drafts, custom chat folders, wallpapers, and `All / Personal / Work` sidebar filtering | `/chat` |
+| **1:1 & Group Chat** | Real-time Socket.IO messaging, replies, threaded discussions, forwarding, editing, typing indicators, `@mentions`, pinned & starred messages, **Saved Messages**, search filters (sender, type, date), drafts, custom chat folders, wallpapers, and `All / Personal / Work` sidebar filtering | `/chat` |
 | **Workspaces & Channels** | Public/private channels, workspace roles (`owner`, `admin`, `member`, `guest`), custom emojis, **Single-Channel Guest Access** (join one channel via invite link without full workspace access), and channel archiving | `/chat` |
-| **Channel Collaboration** | **Persistent Notes & Shared Checklists**, **Per-Channel Notification Levels** (`All` / `Mentions & Keywords` / `Muted`) + custom keyword alerts, slash commands (`/meet`, `/poll`, `/remind`, `/shrug`), and **Incoming & Outgoing Webhooks** (HMAC-SHA256 signed) | `/chat` (Channel Info) |
-| **Voice & Media** | Hold-to-record voice notes with waveform + `1x`/`1.5x`/`2x` playback, **Voice Note Transcription** (Web Speech API + editable transcripts), **Inline Message Translation** (`EN`, `HI`, `GU`, `ES`, `FR`), GIFs/stickers, polls, and 25 MB attachments | `/chat` |
+| **Channel Collaboration** | **Persistent Notes & Shared Checklists** with assignees, due dates and a **My tasks** view, **Per-Channel Notification Levels** (`All` / `Mentions & Keywords` / `Muted`) + custom keyword alerts, slash commands (`/meet`, `/poll`, `/remind`, `/shrug`), and **Incoming & Outgoing Webhooks** (HMAC-SHA256 signed) | `/chat` (Channel Info) |
+| **Voice & Media** | Hold-to-record voice notes with waveform + `1x`/`1.5x`/`2x` playback, **Voice Note Transcription** (Web Speech API + editable transcripts), **Inline Message Translation** (`EN`, `HI`, `GU`, `ES`, `FR`), GIFs/stickers, polls (anonymous voting, auto-close), automatic photo compression, and 25 MB attachments | `/chat` |
 | **Calls & Meetings** | 1:1 WebRTC calls (call waiting, hold/swap, escalate to meeting, Picture-in-Picture), mesh/LiveKit-ready group rooms (`/meet/:code`), shared whiteboard, **Push-to-Talk (`Space`)**, attendance tracking, and **`.ics` Calendar Invites** (daily/weekly recurrence) | `/calls`, `/meetings`, `/meet/:code` |
 | **Recordings Vault** | Local `.webm` call & meeting recordings saved in `backend/uploads/recordings` with playback, download, email link sharing, and editable **Recording Transcripts** | `/calls?tab=recordings` |
 | **Stories, Safety & Admin** | 24-hour friend stories, privacy & Do-Not-Disturb hours, blocking/reporting, active sessions, account data export/deletion, and Admin moderation console | `/people`, `/settings`, `/admin` |
@@ -32,20 +32,25 @@ A full-stack real-time messaging, workspace collaboration, and WebRTC audio/vide
 ### Chat, Threads & Workspace Collaboration
 - **Focused Navigation:** Switch seamlessly between **All**, **Personal** (DMs/groups), and **Work** (channels) in the sidebar header alongside custom chat folders, global/scoped message search, and a `Ctrl+K` quick switcher.
 - **Per-Channel Notification Levels & Keyword Alerts:** Set each channel to **All messages**, **@Mentions & keyword alerts**, or **Muted**, and trigger alerts on custom keywords (e.g. `deploy`, `incident`).
-- **Persistent Channel Notes & Checklists:** Keep team decisions and action items organized right inside the **Notes & Tasks** tab of the Channel Info panel with real-time sync.
+- **Persistent Channel Notes & Checklists:** Keep team decisions and action items organized right inside the **Notes & Tasks** tab of the Channel Info panel with real-time sync. Tasks can be assigned to a member and given a due date; the assignee is notified, reminded when it falls due, and sees all their tasks under **Mentions & threads → My tasks**.
+- **Saved Messages:** A private chat with yourself for notes, links and files.
+- **Search Filters:** Narrow in-chat or global search by type (image, video, audio, file, link) and date range, plus sender inside a chat, with **Load more results**.
+- **Polls:** Single or multiple choice, optional **anonymous voting** (voter identities are never sent to clients), and automatic closing after 1 hour to 1 week.
 - **Slash Commands & Webhooks:** Run `/meet`, `/poll`, `/remind`, and `/shrug` directly from the composer; connect external bots via **Incoming Webhooks** or send HMAC-SHA256 (`X-Vynora-Signature`) events via **Outgoing Webhooks**.
 - **Single-Channel Guest Access:** Share a channel invite link so external collaborators can join *only* that channel as a `guest` without exposing the rest of the workspace.
 - **Inline Translation & Voice Transcripts:** Translate text messages inline (`EN`, `HI`, `GU`, `ES`, `FR`) and capture/edit searchable transcripts for voice messages.
 
 ### Voice, Video, Meetings & Calendar
 - **1:1 Calling & Concurrency:** Peer-to-peer WebRTC voice/video calls with screen sharing, background blur, call waiting, hold/resume/swap, Picture-in-Picture (PiP), and 1-click escalation into a multi-party meeting.
-- **Group Meetings (`/meet/:code`):** Lobby preview, active-speaker highlighting, shared whiteboard, in-meeting chat, raise hand, emoji reactions, waiting room, **Push-to-Talk** (hold `Space`), and optional **LiveKit SFU** adapter (`GET /api/meetings/:code/sfu-token`, falling back cleanly to 6-person WebRTC mesh when unconfigured).
+- **Group Meetings (`/meet/:code`):** Lobby preview, active-speaker highlighting, shared whiteboard, in-meeting chat, raise hand, emoji reactions, waiting room, **Push-to-Talk** (hold `Space`), and no limit on how many people can join. Video goes directly between browsers (WebRTC mesh) and each person's video quality is lowered automatically as the room grows; very large meetings need a media server (`GET /api/meetings/:code/sfu-token` issues LiveKit tokens, but the web client does not connect to LiveKit yet).
+- **Meeting chats:** Chat from a meeting is saved and listed under **Meeting chats** in the sidebar, where invitees and attendees can read and reply after it ends.
+- **Staying organised:** An **Unread** filter, a **Drafts** list of unsent messages, and **Chat / Shared / Notes** tabs at the top of every conversation.
 - **`.ics` Calendar Invites:** Download RFC 5545 `.ics` invites (including `RRULE:FREQ=DAILY` / `RRULE:FREQ=WEEKLY` for repeating meetings) directly from the Meetings page or schedule modal.
 - **Recordings Vault & Local Storage:** All recordings, chat media, documents, and avatars are stored locally under `backend/uploads/` (`photos/`, `videos/`, `audios/`, `documents/`, `others/`, `avatars/`, `recordings/`) with automatic orphaned-file cleanup and editable recording transcripts.
 
 ### Account, Safety, Admin & PWA
 - **Auth & Privacy:** JWT sessions with revocation, forgot/reset password flow, active device sessions manager, privacy visibility controls (`online`, `lastSeen`, read receipts), Do-Not-Disturb hours, blocking, reporting, and GDPR-style data export / account deletion.
-- **Notifications & i18n:** Desktop notifications, Web Push (VAPID), and UI localization in **English**, **Hindi**, and **Gujarati**.
+- **Notifications & i18n:** Desktop notifications, Web Push (VAPID), and **English**, **Hindi**, and **Gujarati** across navigation, chat, calls and meetings. Settings, People, Admin and some pop-ups are still mostly English.
 - **Admin Console (`/admin`):** Overview metrics, user suspension/ban/restore controls, report triage, audit logs, and live error logs.
 - **Installable PWA:** Web manifest, custom Vynora branding/favicon, and offline-capable service worker (`sw.js`).
 
@@ -162,6 +167,9 @@ cd frontend && CI=true npm test -- --watchAll=false
 # Frontend production build
 cd frontend && npm run build
 
-# Optional: Two-browser Playwright E2E tests (with backend + frontend running)
-npx playwright test
+# End-to-end tests in a real browser. Playwright starts its own backend (:8090)
+# and frontend (:3090); MongoDB must be running.
+npm install
+npx playwright install chromium   # or: E2E_CHANNEL=chrome to use installed Chrome
+npm run test:e2e
 ```

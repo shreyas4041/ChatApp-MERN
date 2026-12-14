@@ -12,6 +12,7 @@ export const otherMemberOf = (conversation, myId) =>
 // "#general", the group's name, or the other person.
 export const titleOf = (conversation, myId) => {
   if (!conversation) return "";
+  if (conversation.isSaved) return "Saved Messages";
   if (conversation.isChannel) return `#${conversation.name}`;
   if (conversation.isGroupChat) return conversation.name || "Group";
   return otherMemberOf(conversation, myId)?.username || "Unknown user";
@@ -55,3 +56,16 @@ export const saveBlob = (blob, fileName) => {
   link.remove();
   URL.revokeObjectURL(url);
 };
+
+// Time of day for today, otherwise the date (chat list rows).
+export const formatListTime = (timestamp) => {
+  if (!timestamp) return "";
+  const date = new Date(timestamp);
+  if (date.toDateString() === new Date().toDateString()) {
+    return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  }
+  return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+};
+
+// Fired when something wants the open chat to show its messages, not another tab.
+export const SHOW_CHAT_EVENT = "vynora:show-chat";

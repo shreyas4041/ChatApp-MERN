@@ -451,7 +451,7 @@ const ProfileSettings = () => {
           {/* Section menu: a column beside the content, a row on phones. */}
           <nav
             aria-label="Settings sections"
-            className="no-scrollbar flex gap-1 overflow-x-auto rounded-3xl bg-elevated p-2 md:w-56 md:shrink-0 md:flex-col"
+            className="no-scrollbar flex gap-1 overflow-x-auto rounded-2xl bg-elevated p-1.5 md:w-52 md:shrink-0 md:flex-col"
           >
             {SECTIONS.map(({ value, label, icon: Icon }) => (
               <button
@@ -460,7 +460,7 @@ const ProfileSettings = () => {
                 aria-current={tab === value ? "page" : undefined}
                 onClick={() => setParams({ tab: value }, { replace: true })}
                 className={cn(
-                  "flex shrink-0 items-center gap-3 rounded-2xl px-4 py-3 text-sm font-semibold transition",
+                  "flex shrink-0 items-center gap-2.5 rounded-xl px-3 py-2.5 text-[13px] font-semibold transition",
                   tab === value ? "bg-surface text-accent shadow-sm" : "text-muted hover:text-ink",
                 )}
               >
@@ -490,7 +490,7 @@ const ProfileSettings = () => {
             </button>
           </nav>
 
-          <div className="min-w-0 flex-1 rounded-3xl border border-line p-5 sm:p-7">
+          <div className="min-w-0 flex-1 rounded-2xl border border-line p-4 sm:rounded-3xl sm:p-6">
             {tab === "profile" && (
               <>
                 <StatusEditor />

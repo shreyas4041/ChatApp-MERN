@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useDispatch } from "react-redux";
 import { toast } from "react-toastify";
-import { Bell, CheckSquare, Plus, StickyNote, Trash2 } from "lucide-react";
+import { Bell, CheckSquare, Pencil, Plus, StickyNote, Trash2 } from "lucide-react";
 import {
   addConversationTask,
   deleteConversationTask,
@@ -9,24 +9,106 @@ import {
   updateConversationTask,
   updateNotificationLevel,
 } from "../../redux/actions/chatActions";
-import { Button, IconButton, Input, Textarea } from "../ui";
+import { formatDue, fromLocalInput, isOverdue, toLocalInput } from "../../utils/tasks";
+import { useTranslation } from "../../i18n";
+import { Button, IconButton, Input, Textarea, cn } from "../ui";
+import TaskFields from "../Tasks/TaskFields";
 
-/** Persistent shared notes and checklist tasks for a group or channel. */
+const EMPTY_DETAILS = { assigneeId: "", due: "" };
+
+const detailsOf = (task) => ({
+  assigneeId: task.assignee?._id || task.assignee || "",
+  due: toLocalInput(task.dueAt),
+});
+
+const toRequest = ({ assigneeId, due }) => ({ assigneeId: assigneeId || null, dueAt: fromLocalInput(due) });
+
+const TaskRow = ({ conversation, task }) => {
+  const dispatch = useDispatch();
+  const { t } = useTranslation();
+  const [draft, setDraft] = useState(null); // null = not editing
+  const assigneeId = task.assignee?._id || task.assignee;
+  const assignee =
+    task.assignee?.username || (conversation.members || []).find((m) => m._id === assigneeId)?.username;
+
+  const save = async () => {
+    const saved = await dispatch(updateConversationTask(conversation._id, task._id, toRequest(draft)));
+    if (saved) setDraft(null);
+  };
+
+  return (
+    <li className="rounded-xl bg-elevated px-2.5 py-1.5 text-sm">
+      <div className="flex items-center gap-2">
+        <input
+          type="checkbox"
+          checked={Boolean(task.done)}
+          onChange={() => dispatch(updateConversationTask(conversation._id, task._id, { done: !task.done }))}
+          aria-label={t(task.done ? "tasks.markOpen" : "tasks.markDone", { task: task.text })}
+          className="h-4 w-4 accent-[rgb(var(--accent))]"
+        />
+        <span className="min-w-0 flex-1">
+          <span className={cn("block break-words", task.done ? "text-muted line-through" : "text-ink")}>
+            {task.text}
+          </span>
+          {(assignee || task.dueAt) && (
+            <span className={cn("block text-[11px]", isOverdue(task) ? "font-semibold text-danger" : "text-muted")}>
+              {assignee && `@${assignee}`}
+              {assignee && task.dueAt && " · "}
+              {task.dueAt && t(isOverdue(task) ? "tasks.overdue" : "tasks.dueAt", { date: formatDue(task.dueAt) })}
+            </span>
+          )}
+        </span>
+        <IconButton
+          size="sm"
+          label={t("tasks.edit", { task: task.text })}
+          active={Boolean(draft)}
+          onClick={() => setDraft(draft ? null : detailsOf(task))}
+        >
+          <Pencil size={13} />
+        </IconButton>
+        <IconButton
+          size="sm"
+          label={t("tasks.remove", { task: task.text })}
+          onClick={() => dispatch(deleteConversationTask(conversation._id, task._id))}
+        >
+          <Trash2 size={14} />
+        </IconButton>
+      </div>
+      {draft && (
+        <div className="mt-2 space-y-1.5 pb-1">
+          <TaskFields members={conversation.members} value={draft} onChange={setDraft} />
+          <Button size="sm" onClick={save}>
+            {t("tasks.save")}
+          </Button>
+        </div>
+      )}
+    </li>
+  );
+};
+
+/** Persistent shared notes and checklist tasks for a chat. */
 export const ChannelNotesTasks = ({ conversation }) => {
   const dispatch = useDispatch();
+  const { t } = useTranslation();
   const [notes, setNotes] = useState(conversation.notes || "");
   const [savingNotes, setSavingNotes] = useState(false);
   const [taskText, setTaskText] = useState("");
+  const [details, setDetails] = useState(EMPTY_DETAILS);
   const [addingTask, setAddingTask] = useState(false);
 
   useEffect(() => {
     setNotes(conversation.notes || "");
   }, [conversation._id, conversation.notes]);
 
+  useEffect(() => {
+    setTaskText("");
+    setDetails(EMPTY_DETAILS);
+  }, [conversation._id]);
+
   const saveNotes = async () => {
     setSavingNotes(true);
     const updated = await dispatch(updateConversationNotes(conversation._id, notes));
-    if (updated) toast.success("Notes saved");
+    if (updated) toast.success(t("tasks.notesSaved"));
     setSavingNotes(false);
   };
 
@@ -34,15 +116,15 @@ export const ChannelNotesTasks = ({ conversation }) => {
     e.preventDefault();
     if (!taskText.trim()) return;
     setAddingTask(true);
-    const updated = await dispatch(addConversationTask(conversation._id, taskText.trim()));
-    if (updated) setTaskText("");
+    const updated = await dispatch(
+      addConversationTask(conversation._id, taskText.trim(), toRequest(details)),
+    );
+    if (updated) {
+      setTaskText("");
+      setDetails(EMPTY_DETAILS);
+    }
     setAddingTask(false);
   };
-
-  const toggleTask = (task) =>
-    dispatch(updateConversationTask(conversation._id, task._id, { done: !task.done }));
-
-  const removeTask = (taskId) => dispatch(deleteConversationTask(conversation._id, taskId));
 
   const tasks = conversation.tasks || [];
   const notesDirty = notes !== (conversation.notes || "");
@@ -51,71 +133,66 @@ export const ChannelNotesTasks = ({ conversation }) => {
     <div className="space-y-4">
       <div>
         <p className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted">
-          <StickyNote size={13} /> Shared notes
+          <StickyNote size={13} /> {t("tasks.sharedNotes")}
         </p>
         <Textarea
-          aria-label="Shared notes"
+          aria-label={t("tasks.sharedNotes")}
           rows={4}
           maxLength={8000}
-          placeholder="Pin team decisions, links, or agenda notes..."
+          placeholder={t("tasks.notesPlaceholder")}
           value={notes}
           onChange={(e) => setNotes(e.target.value)}
         />
         {notesDirty && (
           <Button size="sm" className="mt-2" loading={savingNotes} onClick={saveNotes}>
-            Save notes
+            {t("tasks.saveNotes")}
           </Button>
         )}
       </div>
 
       <div>
         <p className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted">
-          <CheckSquare size={13} /> Shared checklist ({tasks.filter((t) => t.done).length}/{tasks.length})
+          <CheckSquare size={13} />{" "}
+          {t("tasks.checklist", { done: tasks.filter((x) => x.done).length, total: tasks.length })}
         </p>
         <ul className="mb-2 space-y-1">
           {tasks.map((task) => (
-            <li
-              key={task._id}
-              className="flex items-center gap-2 rounded-xl bg-elevated px-2.5 py-1.5 text-sm"
-            >
-              <input
-                type="checkbox"
-                checked={Boolean(task.done)}
-                onChange={() => toggleTask(task)}
-                aria-label={`Mark ${task.text} ${task.done ? "incomplete" : "complete"}`}
-                className="h-4 w-4 accent-[var(--accent)]"
-              />
-              <span className={`min-w-0 flex-1 break-words ${task.done ? "text-muted line-through" : "text-ink"}`}>
-                {task.text}
-              </span>
-              <IconButton size="sm" label={`Remove task ${task.text}`} onClick={() => removeTask(task._id)}>
-                <Trash2 size={14} />
-              </IconButton>
-            </li>
+            <TaskRow key={task._id} conversation={conversation} task={task} />
           ))}
         </ul>
-        <form onSubmit={addTask} className="flex gap-2">
-          <Input
-            aria-label="New checklist item"
-            placeholder="Add action item..."
-            maxLength={300}
-            wrapperClassName="flex-1"
-            className="!h-9 text-sm"
-            value={taskText}
-            onChange={(e) => setTaskText(e.target.value)}
-          />
-          <Button size="sm" type="submit" variant="soft" loading={addingTask} disabled={!taskText.trim()}>
-            <Plus size={15} />
-          </Button>
+        <form onSubmit={addTask} className="space-y-1.5">
+          <div className="flex gap-2">
+            <Input
+              aria-label={t("tasks.newItem")}
+              placeholder={t("tasks.placeholder")}
+              maxLength={240}
+              wrapperClassName="flex-1"
+              className="!h-9 text-sm"
+              value={taskText}
+              onChange={(e) => setTaskText(e.target.value)}
+            />
+            <Button size="sm" type="submit" variant="soft" loading={addingTask} disabled={!taskText.trim()} aria-label={t("tasks.add")}>
+              <Plus size={15} />
+            </Button>
+          </div>
+          {/* Assignee and due date appear once there is something to assign. */}
+          {taskText.trim() && <TaskFields members={conversation.members} value={details} onChange={setDetails} />}
         </form>
       </div>
     </div>
   );
 };
 
+const LEVELS = [
+  ["all", "notify.all"],
+  ["mentions", "notify.mentions"],
+  ["muted", "notify.muted"],
+];
+
 /** Per-conversation notification level and custom keyword alerts. */
 export const ChannelNotificationsForm = ({ conversation }) => {
   const dispatch = useDispatch();
+  const { t } = useTranslation();
   const [level, setLevel] = useState(conversation.notificationLevel || "all");
   const [keywords, setKeywords] = useState((conversation.keywordAlerts || []).join(", "));
   const [saving, setSaving] = useState(false);
@@ -134,21 +211,17 @@ export const ChannelNotificationsForm = ({ conversation }) => {
     const updated = await dispatch(
       updateNotificationLevel(conversation._id, { notificationLevel: level, keywordAlerts }),
     );
-    if (updated) toast.success("Notification preferences saved");
+    if (updated) toast.success(t("notify.saved"));
     setSaving(false);
   };
 
   return (
     <div className="space-y-3">
       <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted">
-        <Bell size={13} /> Notification level
+        <Bell size={13} /> {t("notify.title")}
       </p>
       <div className="space-y-1.5">
-        {[
-          ["all", "All messages"],
-          ["mentions", "@Mentions & keyword alerts"],
-          ["muted", "Muted"],
-        ].map(([value, label]) => (
+        {LEVELS.map(([value, label]) => (
           <label
             key={value}
             className="flex cursor-pointer items-center gap-2 rounded-xl bg-elevated px-3 py-2 text-sm text-ink"
@@ -158,20 +231,20 @@ export const ChannelNotificationsForm = ({ conversation }) => {
               name={`notify-${conversation._id}`}
               checked={level === value}
               onChange={() => setLevel(value)}
-              className="accent-[var(--accent)]"
+              className="accent-[rgb(var(--accent))]"
             />
-            <span>{label}</span>
+            <span>{t(label)}</span>
           </label>
         ))}
       </div>
       <Input
-        label="Keyword alerts (comma-separated)"
-        placeholder="e.g. deploy, incident, release"
+        label={t("notify.keywords")}
+        placeholder={t("notify.keywordsPlaceholder")}
         value={keywords}
         onChange={(e) => setKeywords(e.target.value)}
       />
       <Button size="sm" loading={saving} onClick={save}>
-        Save notification settings
+        {t("notify.save")}
       </Button>
     </div>
   );

@@ -19,6 +19,8 @@ const KINDS = {
   mention: "mention",
   threadReply: "reply",
   reminder: "reminder",
+  taskAssigned: "task",
+  taskDue: "task",
   callMissed: "missedCall",
   groupCallStarted: "call",
   meetingInvite: "meeting",

@@ -44,38 +44,39 @@ import {
   Tabs,
   cn,
 } from "../components/ui";
+import { useTranslation } from "../i18n";
 
 const meetingLink = (code) => `${window.location.origin}/meet/${code}`;
 
-const copyLink = async (code) => {
+const copyLink = async (code, t) => {
   try {
     await navigator.clipboard.writeText(meetingLink(code));
-    toast.success("Meeting link copied.");
+    toast.success(t("meet.linkCopied"));
   } catch (e) {
     toast.info(meetingLink(code));
   }
 };
 
-const formatWhen = (meeting) => {
+const formatWhen = (meeting, t) => {
   if (!meeting.scheduledFor) {
-    return meeting.status === "live" ? "Started" : "Instant meeting";
+    return t(meeting.status === "live" ? "meet.started" : "meet.instant");
   }
   return new Date(meeting.scheduledFor).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 };
 
 const timeOf = (meeting) => meeting.scheduledFor || meeting.startedAt;
 
-const dayLabel = (iso) => {
-  if (!iso) return "Instant meetings";
+const dayLabel = (iso, t) => {
+  if (!iso) return t("meet.instantPlural");
   const date = new Date(iso);
   const sameDay = (offset) => {
     const other = new Date();
     other.setDate(other.getDate() + offset);
     return date.toDateString() === other.toDateString();
   };
-  if (sameDay(0)) return "Today";
-  if (sameDay(1)) return "Tomorrow";
-  if (sameDay(-1)) return "Yesterday";
+  if (sameDay(0)) return t("meet.today");
+  if (sameDay(1)) return t("meet.tomorrow");
+  if (sameDay(-1)) return t("meet.yesterday");
   return date.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short" });
 };
 
@@ -85,7 +86,7 @@ const toLocalInput = (date) => {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 };
 
-const REPEAT_LABEL = { daily: "Every day", weekly: "Every week" };
+const REPEAT_LABEL = { daily: "meet.everyDay", weekly: "meet.everyWeek" };
 
 const hasAttendance = (meeting, past) =>
   (past || meeting.status === "live" || meeting.recurrence !== "none") && meeting.status !== "cancelled";
@@ -112,6 +113,7 @@ const Faces = ({ people }) => (
 );
 
 const MeetingRow = ({ meeting, past, onJoin, onMenu, onAttendance }) => {
+  const { t } = useTranslation();
   const when = timeOf(meeting);
   const live = meeting.status === "live";
   const cancelled = meeting.status === "cancelled";
@@ -139,7 +141,7 @@ const MeetingRow = ({ meeting, past, onJoin, onMenu, onAttendance }) => {
         ) : (
           <Video size={20} />
         )}
-        {live && <span className="text-[10px] font-bold uppercase">Live</span>}
+        {live && <span className="text-[10px] font-bold uppercase">{t("meet.live")}</span>}
       </div>
 
       <div className="min-w-0 flex-1">
@@ -148,18 +150,18 @@ const MeetingRow = ({ meeting, past, onJoin, onMenu, onAttendance }) => {
         </h3>
         <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
           <Faces people={people} />
-          <span>{meeting.isHost ? "You are the host" : `Hosted by ${meeting.host?.username}`}</span>
-          {meeting.invitees?.length > 0 && <span className="hidden text-faint sm:inline">· {meeting.invitees.length} invited</span>}
+          <span>{meeting.isHost ? t("meet.youHost") : t("meet.hostedBy", { name: meeting.host?.username })}</span>
+          {meeting.invitees?.length > 0 && <span className="hidden text-faint sm:inline">· {meeting.invitees.length} {t("meet.invited")}</span>}
           <span className="hidden font-mono text-faint md:inline">· {meeting.code}</span>
         </div>
         {(live || cancelled || upcomingAt || REPEAT_LABEL[meeting.recurrence]) && (
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
             {live && (
               <Chip className="!h-5 !bg-success/15 !px-2 text-[11px] !text-success">
-                {meeting.participantCount} in the room
+                {meeting.participantCount} {t("meet.inRoom")}
               </Chip>
             )}
-            {cancelled && <Chip className="!h-5 !px-2 text-[11px]">Cancelled</Chip>}
+            {cancelled && <Chip className="!h-5 !px-2 text-[11px]">{t("meet.cancelled")}</Chip>}
             {upcomingAt && (
               <Chip className="!h-5 !px-2 text-[11px]">
                 {formatDistanceToNowStrict(new Date(when), { addSuffix: true })}
@@ -168,7 +170,7 @@ const MeetingRow = ({ meeting, past, onJoin, onMenu, onAttendance }) => {
             {REPEAT_LABEL[meeting.recurrence] && (
               <Chip className="!h-5 !px-2 text-[11px]">
                 <Repeat size={11} className="mr-1 inline" />
-                {REPEAT_LABEL[meeting.recurrence]}
+                {t(REPEAT_LABEL[meeting.recurrence])}
               </Chip>
             )}
           </div>
@@ -179,15 +181,15 @@ const MeetingRow = ({ meeting, past, onJoin, onMenu, onAttendance }) => {
         {past ? (
           !cancelled && (
             <Button size="sm" variant="outline" onClick={() => onAttendance(meeting)} startIcon={<ClipboardList size={14} />}>
-              Attendance
+              {t("meet.attendance")}
             </Button>
           )
         ) : (
           <>
             <Button size="sm" onClick={() => onJoin(meeting.code)}>
-              {meeting.isHost && !live ? "Start" : "Join"}
+              {meeting.isHost && !live ? t("meet.start") : t("meet.join")}
             </Button>
-            <IconButton size="sm" label={`More options for ${meeting.title}`} onClick={(e) => onMenu(e.currentTarget, meeting)}>
+            <IconButton size="sm" label={t("meet.moreOptions", { title: meeting.title })} onClick={(e) => onMenu(e.currentTarget, meeting)}>
               <MoreVertical size={17} />
             </IconButton>
           </>
@@ -225,6 +227,7 @@ const ActionTile = ({ icon, title, hint, primary, ...rest }) => (
 );
 
 const MeetingsPage = () => {
+  const { t } = useTranslation();
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const { upcoming, past, loading } = useSelector((state) => state.meetings);
@@ -282,8 +285,8 @@ const MeetingsPage = () => {
 
   const submitSchedule = async () => {
     const date = new Date(when);
-    if (!when || Number.isNaN(date.getTime())) return setFormError("Pick a date and time.");
-    if (date.getTime() < Date.now()) return setFormError("Pick a time in the future.");
+    if (!when || Number.isNaN(date.getTime())) return setFormError(t("meet.pickDate"));
+    if (date.getTime() < Date.now()) return setFormError(t("meet.pickFuture"));
     setFormError("");
     setCreating(true);
     const meeting = await dispatch(
@@ -315,9 +318,9 @@ const MeetingsPage = () => {
   const askCancel = (meeting) => {
     const series = meeting.recurrence && meeting.recurrence !== "none" ? " All future repeats are cancelled too." : "";
     setConfirm({
-      title: `Cancel "${meeting.title}"?`,
-      message: `Invited people will be notified.${series}`,
-      label: "Cancel meeting",
+      title: t("meet.cancelConfirm", { title: meeting.title }),
+      message: `${t("meet.cancelNotice")}${series}`,
+      label: t("meet.cancel"),
       run: () => dispatch(cancelMeeting(meeting.code)),
     });
   };
@@ -328,38 +331,38 @@ const MeetingsPage = () => {
   const groups = useMemo(() => {
     const result = [];
     list.forEach((meeting) => {
-      const label = dayLabel(timeOf(meeting));
+      const label = dayLabel(timeOf(meeting), t);
       const group = result.find((item) => item.label === label);
       if (group) group.meetings.push(meeting);
       else result.push({ label, meetings: [meeting] });
     });
     return result;
-  }, [list]);
+  }, [list, t]);
 
   return (
     <PageCard>
       <PageBody>
-        <PageHeader title="Meetings" subtitle="Video meetings for up to 6 people. Share the link to invite anyone." />
+        <PageHeader title={t("meet.title")} subtitle={t("meet.subtitle")} />
 
         <div className="mb-6 grid grid-cols-3 gap-2 sm:gap-3">
           <ActionTile
             primary
             icon={creating ? <Spinner size={20} /> : <Video size={22} />}
-            title="New meeting"
-            hint="Start one right now"
+            title={t("meet.new")}
+            hint={t("meet.startNow")}
             onClick={startInstant}
             disabled={creating}
           />
           <ActionTile
             icon={<CalendarClock size={22} />}
-            title="Schedule"
-            hint="Pick a time, invite friends"
+            title={t("meet.schedule")}
+            hint={t("meet.scheduleHint")}
             onClick={openSchedule}
           />
           <ActionTile
             icon={<Hash size={22} />}
-            title="Join with code"
-            hint="Paste a code or link"
+            title={t("meet.joinWithCode")}
+            hint={t("meet.pasteCode")}
             onClick={() => {
               setJoinCode("");
               setJoinError("");
@@ -372,8 +375,8 @@ const MeetingsPage = () => {
           value={tab}
           onChange={setTab}
           tabs={[
-            { value: "upcoming", label: "Upcoming" },
-            { value: "past", label: "Past" },
+            { value: "upcoming", label: t("meet.upcoming") },
+            { value: "past", label: t("meet.past") },
           ]}
         />
 
@@ -383,8 +386,8 @@ const MeetingsPage = () => {
               <Spinner size={26} />
             </div>
           ) : list.length === 0 ? (
-            <EmptyState icon={<Video size={24} />} title={tab === "upcoming" ? "No upcoming meetings" : "No past meetings"}>
-              {tab === "upcoming" ? "Start a meeting now or schedule one for later." : "Meetings you attend will appear here."}
+            <EmptyState icon={<Video size={24} />} title={tab === "upcoming" ? t("meet.noUpcoming") : t("meet.noPast")}>
+              {tab === "upcoming" ? t("meet.upcomingHint") : t("meet.pastHint")}
             </EmptyState>
           ) : (
             groups.map((group) => (
@@ -409,22 +412,22 @@ const MeetingsPage = () => {
       </PageBody>
 
       <Menu open={Boolean(menu)} anchorEl={menu?.anchor} onClose={() => setMenu(null)} placement="bottom-end">
-        <MenuItem icon={<Copy size={17} />} onClick={() => copyLink(menu.meeting.code)}>
-          Copy link
+        <MenuItem icon={<Copy size={17} />} onClick={() => copyLink(menu.meeting.code, t)}>
+          {t("meet.copyLink")}
         </MenuItem>
         {menu && (
           <MenuItem icon={<CalendarPlus size={17} />} onClick={() => dispatch(downloadMeetingIcs(menu.meeting.code))}>
-            Add to Calendar (.ics)
+            {t("meet.addCalendar")}
           </MenuItem>
         )}
         {menu && hasAttendance(menu.meeting, false) && (
           <MenuItem icon={<ClipboardList size={17} />} onClick={() => setAttendanceFor(menu.meeting)}>
-            Attendance
+            {t("meet.attendance")}
           </MenuItem>
         )}
         {menu?.meeting.isHost && menu.meeting.status !== "live" && (
           <MenuItem icon={<Trash2 size={17} />} danger onClick={() => askCancel(menu.meeting)}>
-            Cancel meeting
+            {t("meet.cancel")}
           </MenuItem>
         )}
       </Menu>
@@ -435,28 +438,28 @@ const MeetingsPage = () => {
       <Modal
         open={scheduleOpen}
         onClose={() => setScheduleOpen(false)}
-        title={created ? "Meeting scheduled" : "Schedule a meeting"}
+        title={created ? t("meet.scheduled") : t("meet.scheduleTitle")}
         size="md"
         footer={
           created ? (
             <>
               <Button variant="ghost" onClick={() => setScheduleOpen(false)}>
-                Done
+                {t("meet.done")}
               </Button>
               <Button variant="outline" startIcon={<CalendarPlus size={15} />} onClick={() => dispatch(downloadMeetingIcs(created.code))}>
-                .ics Invite
+                {t("meet.icsInvite")}
               </Button>
-              <Button startIcon={<Copy size={15} />} onClick={() => copyLink(created.code)}>
-                Copy link
+              <Button startIcon={<Copy size={15} />} onClick={() => copyLink(created.code, t)}>
+                {t("meet.copyLink")}
               </Button>
             </>
           ) : (
             <>
               <Button variant="ghost" onClick={() => setScheduleOpen(false)}>
-                Cancel
+                {t("common.cancel")}
               </Button>
               <Button loading={creating} onClick={submitSchedule}>
-                Schedule
+                {t("meet.schedule")}
               </Button>
             </>
           )
@@ -468,29 +471,29 @@ const MeetingsPage = () => {
               <Check size={26} />
             </span>
             <h3 className="font-semibold text-ink">{created.title}</h3>
-            <p className="mb-4 text-sm text-muted">{formatWhen(created)}</p>
+            <p className="mb-4 text-sm text-muted">{formatWhen(created, t)}</p>
             <p className="break-all rounded-xl bg-elevated px-3 py-2 font-mono text-sm text-ink">{meetingLink(created.code)}</p>
             {created.invitees.length > 0 && (
               <p className="mt-3 text-sm text-muted">
-                {created.invitees.length} {created.invitees.length === 1 ? "person was" : "people were"} invited and will get a reminder 10 minutes before.
+                {t("meet.invitedReminder", { count: created.invitees.length })}
               </p>
             )}
           </div>
         ) : (
           <div className="flex flex-col gap-4">
             {formError && <Alert>{formError}</Alert>}
-            <Input label="Title" placeholder="Weekly sync" maxLength={80} value={title} onChange={(e) => setTitle(e.target.value)} autoFocus />
+            <Input label={t("meet.fieldTitle")} placeholder={t("meet.titlePlaceholder")} maxLength={80} value={title} onChange={(e) => setTitle(e.target.value)} autoFocus />
             <Input
-              label="Date & time"
+              label={t("meet.dateTime")}
               type="datetime-local"
               value={when}
               min={toLocalInput(new Date())}
               onChange={(e) => setWhen(e.target.value)}
             />
-            <Select label="Repeat" name="recurrence" value={recurrence} onChange={(e) => setRecurrence(e.target.value)}>
-              <option value="none">Does not repeat</option>
-              <option value="daily">Every day</option>
-              <option value="weekly">Every week</option>
+            <Select label={t("meet.repeat")} name="recurrence" value={recurrence} onChange={(e) => setRecurrence(e.target.value)}>
+              <option value="none">{t("meet.noRepeat")}</option>
+              <option value="daily">{t("meet.everyDay")}</option>
+              <option value="weekly">{t("meet.everyWeek")}</option>
             </Select>
             <label className="flex cursor-pointer items-center gap-2.5 text-sm text-ink">
               <input
@@ -499,14 +502,14 @@ const MeetingsPage = () => {
                 onChange={(e) => setWaitingRoomEnabled(e.target.checked)}
                 className="h-4 w-4 rounded border-line text-accent"
               />
-              Enable waiting room (host admits guests)
+              {t("meet.waitingRoomOption")}
             </label>
             <div>
               <p className="mb-2 text-[13px] font-medium text-ink">
-                Invite friends <span className="text-muted">({invitees.length} selected)</span>
+                {t("meet.inviteFriends")} <span className="text-muted">({t("chat.selectedCount", { count: invitees.length })})</span>
               </p>
               {(friends || []).length === 0 ? (
-                <p className="text-sm text-muted">Add friends first to invite them. You can also share the link.</p>
+                <p className="text-sm text-muted">{t("meet.addFriendsFirst")}</p>
               ) : (
                 <ul className="-mx-2 max-h-56 overflow-y-auto">
                   {friends.map((friend) => {
@@ -547,16 +550,16 @@ const MeetingsPage = () => {
       <Modal
         open={joinOpen}
         onClose={() => setJoinOpen(false)}
-        title="Join with a code"
+        title={t("meet.joinCodeTitle")}
         size="sm"
         mobileFull={false}
         footer={
           <>
             <Button variant="ghost" onClick={() => setJoinOpen(false)}>
-              Cancel
+              {t("common.cancel")}
             </Button>
             <Button loading={joining} disabled={!joinCode.trim()} onClick={submitJoin}>
-              Join
+              {t("meet.join")}
             </Button>
           </>
         }
@@ -564,7 +567,7 @@ const MeetingsPage = () => {
         <form onSubmit={submitJoin} className="flex flex-col gap-4">
           {joinError && <Alert>{joinError}</Alert>}
           <Input
-            label="Meeting code or link"
+            label={t("meet.codeLabel")}
             placeholder="abc-defg-hij"
             autoFocus
             autoCapitalize="none"

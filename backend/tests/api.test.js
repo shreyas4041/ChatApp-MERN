@@ -669,7 +669,7 @@ test("Full-stack API integration suite", async (t) => {
     const sfu = await apiFetch(`/meetings/${code}/sfu-token`, { token: aliceToken });
     assert.equal(sfu.status, 200);
     assert.equal(sfu.data.mode, "mesh");
-    assert.equal(sfu.data.maxParticipants, 6);
+    assert.equal(sfu.data.maxParticipants, null);
   });
 
   await t.test("Single-channel guest access isolates channel from workspace", async () => {

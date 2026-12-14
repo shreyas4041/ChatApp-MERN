@@ -1,32 +1,38 @@
 import React, { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
-import { AtSign, BellRing, MessageSquareText, Trash2 } from "lucide-react";
+import { AtSign, BellRing, CheckSquare, MessageSquareText, Trash2 } from "lucide-react";
+import MyTasks from "../components/Tasks/MyTasks";
 import { cancelReminder, fetchActivity, fetchReminders, goToMessage } from "../redux/actions/threadActions";
 import { snippetOf } from "../utils/chat";
 import PageCard, { PageBody, PageHeader } from "../components/ui/PageCard";
 import { Avatar, EmptyState, IconButton, Spinner, Tabs } from "../components/ui";
+import { useTranslation } from "../i18n";
 
 const when = (date) => new Date(date).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 
-const MessageRow = ({ message, conversationName, extra, onOpen }) => (
-  <li>
-    <button type="button" onClick={onOpen} className="flex w-full items-start gap-3 rounded-2xl p-3 text-left hover:bg-elevated">
-      <Avatar src={message.sender?.avatar} name={message.botName || message.sender?.username} size={40} />
-      <span className="min-w-0 flex-1">
-        <span className="flex items-baseline gap-2">
-          <span className="truncate text-sm font-semibold text-ink">{message.botName || message.sender?.username}</span>
-          {conversationName && <span className="truncate text-xs text-muted">in {conversationName}</span>}
+const MessageRow = ({ message, conversationName, extra, onOpen }) => {
+  const { t } = useTranslation();
+  return (
+    <li>
+      <button type="button" onClick={onOpen} className="flex w-full items-start gap-3 rounded-2xl p-3 text-left hover:bg-elevated">
+        <Avatar src={message.sender?.avatar} name={message.botName || message.sender?.username} size={40} />
+        <span className="min-w-0 flex-1">
+          <span className="flex items-baseline gap-2">
+            <span className="truncate text-sm font-semibold text-ink">{message.botName || message.sender?.username}</span>
+            {conversationName && <span className="truncate text-xs text-muted">{t("activity.inChat", { chat: conversationName })}</span>}
+          </span>
+          <span className="mt-0.5 line-clamp-2 break-words text-sm text-muted">{snippetOf(message)}</span>
+          {extra && <span className="mt-1 block text-xs font-semibold text-accent">{extra}</span>}
         </span>
-        <span className="mt-0.5 line-clamp-2 break-words text-sm text-muted">{snippetOf(message)}</span>
-        {extra && <span className="mt-1 block text-xs font-semibold text-accent">{extra}</span>}
-      </span>
-      <span className="shrink-0 text-[11px] text-faint">{when(message.timestamp)}</span>
-    </button>
-  </li>
-);
+        <span className="shrink-0 text-[11px] text-faint">{when(message.timestamp)}</span>
+      </button>
+    </li>
+  );
+};
 
 const ActivityPage = () => {
+  const { t } = useTranslation();
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const { activity, reminders } = useSelector((state) => state.thread);
@@ -51,18 +57,21 @@ const ActivityPage = () => {
   return (
     <PageCard>
       <PageBody>
-        <PageHeader title="Mentions & threads" subtitle="Messages that need you, and your reminders." />
+        <PageHeader title={t("activity.title")} subtitle={t("activity.subtitle")} />
         <Tabs
           value={tab}
           onChange={setTab}
           tabs={[
-            { value: "mentions", label: "Mentions", icon: <AtSign size={15} /> },
-            { value: "threads", label: "Threads", icon: <MessageSquareText size={15} /> },
-            { value: "reminders", label: "Reminders", icon: <BellRing size={15} /> },
+            { value: "mentions", label: t("activity.mentions"), icon: <AtSign size={15} className="hidden sm:block" /> },
+            { value: "threads", label: t("activity.threads"), icon: <MessageSquareText size={15} className="hidden sm:block" /> },
+            { value: "reminders", label: t("activity.reminders"), icon: <BellRing size={15} className="hidden sm:block" /> },
+            { value: "tasks", label: t("activity.myTasks"), icon: <CheckSquare size={15} className="hidden sm:block" /> },
           ]}
         />
         <div className="mt-4">
-          {tab === "reminders" ? (
+          {tab === "tasks" ? (
+            <MyTasks />
+          ) : tab === "reminders" ? (
             reminders.length ? (
               <ul className="space-y-1">
                 {reminders.map((reminder) => (
@@ -80,21 +89,21 @@ const ActivityPage = () => {
                       }
                     >
                       <span className="block truncate text-sm font-semibold text-ink">
-                        {reminder.note || snippetOf(reminder.message) || "Reminder"}
+                        {reminder.note || snippetOf(reminder.message) || t("activity.reminder")}
                       </span>
                       <span className="block truncate text-xs text-muted">
                         {when(reminder.remindAt)}
                         {nameOf(reminder.conversation) && ` · ${nameOf(reminder.conversation)}`}
                       </span>
                     </button>
-                    <IconButton size="sm" label="Cancel reminder" onClick={() => dispatch(cancelReminder(reminder._id))}>
+                    <IconButton size="sm" label={t("activity.cancelReminder")} onClick={() => dispatch(cancelReminder(reminder._id))}>
                       <Trash2 size={16} />
                     </IconButton>
                   </li>
                 ))}
               </ul>
             ) : (
-              <EmptyState title="No reminders">Use “Remind me” on a message, or type /remind.</EmptyState>
+              <EmptyState title={t("activity.noReminders")}>{t("activity.remindHint")}</EmptyState>
             )
           ) : activity.loading && !messages.length ? (
             <div className="flex justify-center py-10">
@@ -107,7 +116,13 @@ const ActivityPage = () => {
                   key={message._id}
                   message={message}
                   conversationName={nameOf(message.conversation)}
-                  extra={tab === "threads" ? `${message.replyCount} ${message.replyCount === 1 ? "reply" : "replies"}` : null}
+                  extra={
+                    tab === "threads"
+                      ? message.replyCount === 1
+                        ? t("msg.oneReply")
+                        : t("msg.replies", { count: message.replyCount })
+                      : null
+                  }
                   onOpen={() =>
                     // A thread row opens the thread itself.
                     open(tab === "threads" ? { ...message, threadRoot: message._id } : message)
@@ -116,8 +131,8 @@ const ActivityPage = () => {
               ))}
             </ul>
           ) : (
-            <EmptyState title={tab === "mentions" ? "No mentions yet" : "No threads yet"}>
-              {tab === "mentions" ? "When someone writes @you, it shows here." : "Reply in a thread and follow it here."}
+            <EmptyState title={tab === "mentions" ? t("activity.noMentions") : t("activity.noThreads")}>
+              {tab === "mentions" ? t("activity.mentionsHint") : t("activity.threadsHint")}
             </EmptyState>
           )}
         </div>

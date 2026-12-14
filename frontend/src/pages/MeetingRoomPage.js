@@ -38,15 +38,16 @@ import DevicePickerModal from "../components/Call/DevicePickerModal";
 import NetworkWarning from "../components/Call/NetworkWarning";
 import Whiteboard from "../components/Meeting/Whiteboard";
 import useNetworkQuality from "../hooks/useNetworkQuality";
+import { useTranslation } from "../i18n";
 
 const MEETING_REACTIONS = ["👍", "❤️", "😂", "👏", "🎉", "😮"];
 
 const meetingLink = (code) => `${window.location.origin}/meet/${code}`;
 
-const copyLink = async (code) => {
+const copyLink = async (code, t) => {
   try {
     await navigator.clipboard.writeText(meetingLink(code));
-    toast.success("Meeting link copied.");
+    toast.success(t("meet.linkCopied"));
   } catch {
     toast.info(meetingLink(code));
   }
@@ -64,6 +65,7 @@ const formatClock = (seconds) => {
 };
 
 const VideoTile = ({ stream, user, media, isSelf, isSpeaking, sinkId, fit = "cover", className }) => {
+  const { t } = useTranslation();
   const videoRef = useRef(null);
 
   useEffect(() => {
@@ -74,7 +76,7 @@ const VideoTile = ({ stream, user, media, isSelf, isSpeaking, sinkId, fit = "cov
   useEffect(() => {
     const el = videoRef.current;
     if (!isSelf && el && sinkId && typeof el.setSinkId === "function") {
-      el.setSinkId(sinkId).catch(() => {});
+      el.setSinkId(sinkId).catch(() => { });
     }
   }, [isSelf, sinkId, stream]);
 
@@ -108,28 +110,28 @@ const VideoTile = ({ stream, user, media, isSelf, isSpeaking, sinkId, fit = "cov
 
       {media.handRaised && (
         <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full bg-warn px-2.5 py-1 text-xs font-bold text-black shadow">
-          <Hand size={13} /> Hand
+          <Hand size={13} /> {t("room.hand")}
         </span>
       )}
 
       {isSpeaking && (
         <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-emerald-500/90 px-2 py-0.5 text-[11px] font-bold text-white shadow">
-          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" /> Speaking
+          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" /> {t("room.speaking")}
         </span>
       )}
 
       <div className="absolute inset-x-2 bottom-2 flex items-center justify-between gap-2">
         <span className="max-w-[75%] truncate rounded-lg bg-black/55 px-2 py-1 text-xs font-medium text-white backdrop-blur">
-          {isSelf ? "You" : nameOf(user)}
+          {isSelf ? t("room.you") : nameOf(user)}
         </span>
         <span className="flex items-center gap-1">
           {media.sharingScreen && (
-            <span className="grid h-6 w-6 place-items-center rounded-full bg-accent text-on-accent" title="Sharing screen">
+            <span className="grid h-6 w-6 place-items-center rounded-full bg-accent text-on-accent" title={t("room.sharing")}>
               <ScreenShare size={13} />
             </span>
           )}
           {media.muted && (
-            <span className="grid h-6 w-6 place-items-center rounded-full bg-danger text-white" title="Muted">
+            <span className="grid h-6 w-6 place-items-center rounded-full bg-danger text-white" title={t("room.muted")}>
               <MicOff size={13} />
             </span>
           )}
@@ -171,6 +173,7 @@ const useElapsed = (running) => {
 };
 
 const MeetingRoomPage = () => {
+  const { t } = useTranslation();
   const { code: rawCode } = useParams();
   const [searchParams] = useSearchParams();
   const autoJoin = searchParams.get("autoJoin") === "1";
@@ -208,7 +211,7 @@ const MeetingRoomPage = () => {
       if (error) return setLookupError(error);
       if (["ended", "cancelled"].includes(found.status)) {
         return setLookupError(
-          found.status === "cancelled" ? "This meeting was cancelled." : "This meeting has ended.",
+          found.status === "cancelled" ? t("room.wasCancelled") : t("room.hasEnded"),
         );
       }
       setMeeting(found);
@@ -232,7 +235,7 @@ const MeetingRoomPage = () => {
   }, [navigate, room]);
 
   const handleEndForAll = async () => {
-    if (!window.confirm("End this meeting for everyone?")) return;
+    if (!window.confirm(t("room.confirmEnd"))) return;
     await dispatch(endMeeting(code));
     navigate("/meetings");
   };
@@ -299,20 +302,20 @@ const MeetingRoomPage = () => {
         <h1 className="mb-2 text-xl font-bold text-ink">{title}</h1>
         <p className={cn("mb-6 text-sm", tone === "error" ? "text-danger" : "text-muted")}>{text}</p>
         <Button fullWidth onClick={() => navigate("/meetings")}>
-          Back to meetings
+          {t("room.back")}
         </Button>
       </div>
     </div>
   );
 
-  if (lookupError) return <Notice title="Can't open this meeting" text={lookupError} tone="error" />;
-  if (phase === "ended") return <Notice title="The meeting has ended" text="The host ended this meeting for everyone." />;
-  if (phase === "kicked") return <Notice title="Removed from meeting" text="The host removed you from this meeting." tone="error" />;
-  if (phase === "rejected") return <Notice title="Entry declined" text="The host declined your request to join." tone="error" />;
+  if (lookupError) return <Notice title={t("room.cantOpen")} text={lookupError} tone="error" />;
+  if (phase === "ended") return <Notice title={t("room.endedTitle")} text="The host ended this meeting for everyone." />;
+  if (phase === "kicked") return <Notice title={t("room.removed")} text="The host removed you from this meeting." tone="error" />;
+  if (phase === "rejected") return <Notice title={t("room.declined")} text="The host declined your request to join." tone="error" />;
   if (phase === "disconnected")
-    return <Notice title="Connection lost" text="You were disconnected from the meeting. Rejoin to continue." tone="error" />;
+    return <Notice title={t("room.connectionLost")} text="You were disconnected from the meeting. Rejoin to continue." tone="error" />;
   if (phase === "replaced")
-    return <Notice title="You joined from another tab" text="This meeting is now open in your other window or device." />;
+    return <Notice title={t("room.otherTab")} text="This meeting is now open in your other window or device." />;
 
   if (!meeting) {
     return (
@@ -327,12 +330,12 @@ const MeetingRoomPage = () => {
       <div className="app-viewport grid place-items-center bg-canvas p-6">
         <div className="w-full max-w-md rounded-3xl border border-line bg-surface p-8 text-center shadow-soft">
           <Spinner size={36} className="mx-auto mb-4 text-accent" />
-          <h1 className="text-xl font-bold text-ink">Waiting to be admitted</h1>
+          <h1 className="text-xl font-bold text-ink">{t("room.waitingTitle")}</h1>
           <p className="mt-2 text-sm text-muted">
-            The waiting room is enabled for “{meeting.title}”. The host will let you in shortly.
+            {t("room.waitingText", { title: meeting.title })}
           </p>
           <Button variant="outline" fullWidth className="mt-6" onClick={handleLeave}>
-            Leave waiting room
+            {t("room.leaveWaiting")}
           </Button>
         </div>
       </div>
@@ -354,7 +357,7 @@ const MeetingRoomPage = () => {
             />
             <div className="mt-4 flex justify-center gap-3">
               <ControlButton
-                label={localMedia.muted ? "Turn on microphone" : "Turn off microphone"}
+                label={localMedia.muted ? t("room.micOn") : t("room.micOff")}
                 onClick={room.toggleMute}
                 disabled={!room.hasMic}
                 active={localMedia.muted}
@@ -362,7 +365,7 @@ const MeetingRoomPage = () => {
                 {localMedia.muted ? <MicOff size={21} /> : <Mic size={21} />}
               </ControlButton>
               <ControlButton
-                label={localMedia.cameraOff ? "Turn on camera" : "Turn off camera"}
+                label={localMedia.cameraOff ? t("room.camOn") : t("room.camOff")}
                 onClick={room.toggleCamera}
                 disabled={!room.hasCamera}
                 active={localMedia.cameraOff}
@@ -370,7 +373,7 @@ const MeetingRoomPage = () => {
                 {localMedia.cameraOff ? <VideoOff size={21} /> : <Video size={21} />}
               </ControlButton>
               <ControlButton
-                label={room.blurEnabled ? "Disable background blur" : "Blur background"}
+                label={room.blurEnabled ? t("room.blurOff") : t("room.blurOn")}
                 onClick={room.toggleBackgroundBlur}
                 disabled={!room.hasCamera || localMedia.cameraOff}
                 active={room.blurEnabled}
@@ -380,7 +383,7 @@ const MeetingRoomPage = () => {
             </div>
             {!room.hasCamera && !room.hasMic && (
               <p className="mt-3 text-center text-sm text-muted">
-                No camera or microphone found. You can still join and listen.
+                {t("room.noDevices")}
               </p>
             )}
           </div>
@@ -390,31 +393,31 @@ const MeetingRoomPage = () => {
               onClick={() => navigate("/meetings")}
               className="mb-6 inline-flex items-center gap-1.5 text-sm font-medium text-muted hover:text-ink"
             >
-              <ArrowLeft size={16} /> Meetings
+              <ArrowLeft size={16} /> {t("room.meetings")}
             </button>
             <h1 className="mb-1 text-3xl font-extrabold tracking-tight text-ink">{meeting.title}</h1>
-            <p className="mb-1 text-sm text-muted">Hosted by {nameOf(meeting.host)}</p>
+            <p className="mb-1 text-sm text-muted">{t("room.hostedBy")} {nameOf(meeting.host)}</p>
             {meeting.scheduledFor && (
               <p className="mb-1 text-sm text-muted">
-                Scheduled for {new Date(meeting.scheduledFor).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}
+                {t("room.scheduledFor")} {new Date(meeting.scheduledFor).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}
               </p>
             )}
             <p className="mb-6 text-sm text-muted">
               {meeting.participantCount > 0
-                ? `${meeting.participantCount} ${meeting.participantCount === 1 ? "person is" : "people are"} in this meeting`
-                : "No one else is here yet"}
+                ? t("room.peopleHere", { count: meeting.participantCount })
+                : t("room.nobody")}
             </p>
 
-            {(room.error || phase === "error") && <Alert className="mb-4">{room.error || "Could not join."}</Alert>}
+            {(room.error || phase === "error") && <Alert className="mb-4">{room.error || t("room.couldNotJoin")}</Alert>}
 
             <Button size="lg" fullWidth loading={phase === "joining"} onClick={room.join}>
-              Join now
+              {t("room.joinNow")}
             </Button>
             <button
-              onClick={() => copyLink(code)}
+              onClick={() => copyLink(code, t)}
               className="mx-auto mt-4 flex items-center gap-1.5 text-sm font-medium text-accent hover:underline"
             >
-              <Copy size={14} /> Copy meeting link
+              <Copy size={14} /> {t("room.copyMeetingLink")}
             </button>
           </div>
         </div>
@@ -423,14 +426,20 @@ const MeetingRoomPage = () => {
   }
 
   // ----- In the meeting -----
+  // Up to six people always fit on screen. Bigger rooms get more columns and
+  // scroll, so tiles never shrink to slivers.
   const gridCols =
     count === 1
-      ? "grid-cols-1"
+      ? "auto-rows-fr grid-cols-1"
       : count === 2
-        ? "grid-cols-1 sm:grid-cols-2"
+        ? "auto-rows-fr grid-cols-1 sm:grid-cols-2"
         : count <= 4
-          ? "grid-cols-2"
-          : "grid-cols-2 md:grid-cols-3";
+          ? "auto-rows-fr grid-cols-2"
+          : count <= 6
+            ? "auto-rows-fr grid-cols-2 md:grid-cols-3"
+            : count <= 12
+              ? "auto-rows-[minmax(10rem,1fr)] grid-cols-2 md:grid-cols-3 lg:grid-cols-4"
+              : "auto-rows-[minmax(10rem,1fr)] grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5";
 
   // With the whiteboard or a shared screen up, everyone else goes to the side.
   const others = boardOpen ? tiles : sharer ? tiles.filter((t) => t.id !== sharer.id) : [];
@@ -450,10 +459,10 @@ const MeetingRoomPage = () => {
           onChange={setPanelTab}
           tabs={[
             { value: "people", label: `People (${count})` },
-            { value: "chat", label: "Chat", count: room.chatMessages.length || undefined },
+            { value: "chat", label: t("room.chat"), count: room.chatMessages.length || undefined },
           ]}
         />
-        <IconButton size="sm" label="Close" onClick={() => setPanelOpen(false)}>
+        <IconButton size="sm" label={t("room.close")} onClick={() => setPanelOpen(false)}>
           <X size={18} />
         </IconButton>
       </div>
@@ -464,10 +473,10 @@ const MeetingRoomPage = () => {
             {room.isHost && (
               <div className="mb-4 space-y-2 rounded-2xl border border-line bg-elevated/60 p-3">
                 <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-accent">
-                  <Shield size={13} /> Host controls
+                  <Shield size={13} /> {t("room.hostControls")}
                 </p>
                 <label className="flex cursor-pointer items-center justify-between text-xs text-ink">
-                  <span>Waiting room</span>
+                  <span>{t("room.waitingRoom")}</span>
                   <input
                     type="checkbox"
                     checked={room.waitingRoomEnabled}
@@ -476,7 +485,7 @@ const MeetingRoomPage = () => {
                   />
                 </label>
                 <Button size="sm" variant="soft" fullWidth onClick={room.muteAll}>
-                  Mute all participants
+                  {t("room.muteAll")}
                 </Button>
               </div>
             )}
@@ -484,16 +493,16 @@ const MeetingRoomPage = () => {
             {room.isHost && room.waitingList.length > 0 && (
               <div className="mb-4 space-y-2 rounded-2xl border border-warn/40 bg-warn/10 p-3">
                 <p className="text-xs font-semibold text-ink">
-                  Waiting room ({room.waitingList.length})
+                  {t("room.waitingRoom")} ({room.waitingList.length})
                 </p>
                 {room.waitingList.map((w) => (
                   <div key={w.userId} className="flex items-center justify-between gap-2 text-xs">
                     <span className="truncate font-medium text-ink">{nameOf(w.user)}</span>
                     <div className="flex gap-1">
-                      <IconButton size="sm" tone="accent" label="Admit" onClick={() => room.admitGuest(w.userId)}>
+                      <IconButton size="sm" tone="accent" label={t("room.admit")} onClick={() => room.admitGuest(w.userId)}>
                         <Check size={14} />
                       </IconButton>
-                      <IconButton size="sm" tone="danger" label="Decline" onClick={() => room.rejectGuest(w.userId)}>
+                      <IconButton size="sm" tone="danger" label={t("room.decline")} onClick={() => room.rejectGuest(w.userId)}>
                         <X size={14} />
                       </IconButton>
                     </div>
@@ -503,29 +512,29 @@ const MeetingRoomPage = () => {
             )}
 
             <ul>
-              {tiles.map((t) => (
-                <li key={t.id} className="flex items-center gap-2.5 rounded-2xl px-2 py-2">
-                  <Avatar src={t.user?.avatar} name={nameOf(t.user)} size={36} />
+              {tiles.map((tile) => (
+                <li key={tile.id} className="flex items-center gap-2.5 rounded-2xl px-2 py-2">
+                  <Avatar src={tile.user?.avatar} name={nameOf(tile.user)} size={36} />
                   <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">
-                    {t.isSelf ? `${nameOf(t.user)} (you)` : nameOf(t.user)}
-                    {meeting.host?._id === t.user?._id && <span className="ml-1.5 text-xs text-accent">Host</span>}
+                    {tile.isSelf ? `${nameOf(tile.user)} (${t("room.youLower")})` : nameOf(tile.user)}
+                    {meeting.host?._id === tile.user?._id && <span className="ml-1.5 text-xs text-accent">{t("room.host")}</span>}
                   </span>
-                  {t.media.handRaised && <Hand size={15} className="text-warn" />}
-                  {t.media.muted ? <MicOff size={15} className="text-danger" /> : <Mic size={15} className="text-muted" />}
-                  {room.isHost && !t.isSelf && (
+                  {tile.media.handRaised && <Hand size={15} className="text-warn" />}
+                  {tile.media.muted ? <MicOff size={15} className="text-danger" /> : <Mic size={15} className="text-muted" />}
+                  {room.isHost && !tile.isSelf && (
                     <>
                       <IconButton
                         size="sm"
-                        label="Mute participant"
-                        onClick={() => room.muteParticipant(t.id)}
+                        label={t("room.muteParticipant")}
+                        onClick={() => room.muteParticipant(tile.id)}
                       >
                         <MicOff size={14} />
                       </IconButton>
                       <IconButton
                         size="sm"
                         tone="danger"
-                        label="Remove participant"
-                        onClick={() => room.kickParticipant(t.id)}
+                        label={t("room.removeParticipant")}
+                        onClick={() => room.kickParticipant(tile.id)}
                       >
                         <UserX size={14} />
                       </IconButton>
@@ -536,8 +545,8 @@ const MeetingRoomPage = () => {
             </ul>
           </div>
           <div className="safe-bottom border-t border-line p-4">
-            <Button fullWidth variant="soft" startIcon={<Copy size={16} />} onClick={() => copyLink(code)}>
-              Copy invite link
+            <Button fullWidth variant="soft" startIcon={<Copy size={16} />} onClick={() => copyLink(code, t)}>
+              {t("room.copyInvite")}
             </Button>
           </div>
         </>
@@ -545,7 +554,7 @@ const MeetingRoomPage = () => {
         <>
           <div className="scroll-thin min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3">
             {room.chatMessages.length === 0 ? (
-              <p className="py-12 text-center text-xs text-muted">No messages yet in this meeting.</p>
+              <p className="py-12 text-center text-xs text-muted">{t("room.noChat")}</p>
             ) : (
               room.chatMessages.map((msg) => (
                 <div key={msg.id} className="rounded-2xl bg-elevated px-3 py-2 text-xs">
@@ -564,10 +573,10 @@ const MeetingRoomPage = () => {
             <input
               value={chatText}
               onChange={(e) => setChatText(e.target.value)}
-              placeholder="Send a message to everyone..."
+              placeholder={t("room.chatPlaceholder")}
               className="h-10 min-w-0 flex-1 rounded-xl bg-elevated px-3 text-sm text-ink outline-none placeholder:text-faint"
             />
-            <IconButton type="submit" tone="solid" label="Send" disabled={!chatText.trim()}>
+            <IconButton type="submit" tone="solid" label={t("room.send")} disabled={!chatText.trim()}>
               <SendHorizontal size={17} />
             </IconButton>
           </form>
@@ -600,7 +609,7 @@ const MeetingRoomPage = () => {
           <p className="flex items-center gap-2 text-xs text-muted">
             <span className="font-mono tabular-nums">{elapsed}</span>
             <span>·</span>
-            <button onClick={() => copyLink(code)} className="inline-flex items-center gap-1 hover:text-ink">
+            <button onClick={() => copyLink(code, t)} className="inline-flex items-center gap-1 hover:text-ink">
               {code} <Copy size={11} />
             </button>
           </p>
@@ -621,7 +630,7 @@ const MeetingRoomPage = () => {
                 setPanelOpen(true);
               }}
             >
-              {room.waitingList.length} waiting
+              {room.waitingList.length} {t("room.waiting")}
             </Button>
           )}
           <span className="hidden items-center gap-1.5 rounded-full bg-elevated px-3 py-1.5 text-xs font-medium text-muted sm:flex">
@@ -629,7 +638,7 @@ const MeetingRoomPage = () => {
           </span>
           {sfuInfo && (
             <Chip className="hidden sm:inline-flex" title={sfuInfo.configured ? "LiveKit SFU" : "Mesh WebRTC"}>
-              {sfuInfo.configured ? "SFU" : `Mesh · max ${sfuInfo.maxParticipants || 6}`}
+              {sfuInfo.configured ? "SFU" : "Mesh"}
             </Chip>
           )}
         </div>
@@ -674,7 +683,7 @@ const MeetingRoomPage = () => {
             </div>
           </div>
         ) : (
-          <div className={cn("grid h-full auto-rows-fr gap-3", gridCols)}>
+          <div className={cn("scroll-thin grid h-full gap-3 overflow-y-auto p-0.5", gridCols)}>
             {tiles.map((t) => (
               <VideoTile
                 key={t.id}
@@ -692,7 +701,7 @@ const MeetingRoomPage = () => {
       <footer className="safe-bottom shrink-0 border-t border-line bg-surface/90 px-3 py-3 backdrop-blur">
         <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-center gap-2 sm:gap-2.5">
           <ControlButton
-            label={localMedia.muted ? "Unmute" : "Mute"}
+            label={localMedia.muted ? t("room.unmute") : t("room.mute")}
             onClick={room.toggleMute}
             disabled={!room.hasMic}
             active={localMedia.muted}
@@ -700,7 +709,7 @@ const MeetingRoomPage = () => {
             {localMedia.muted ? <MicOff size={20} /> : <Mic size={20} />}
           </ControlButton>
           <ControlButton
-            label={pttEnabled ? "PTT On (Space)" : "Push-to-Talk"}
+            label={pttEnabled ? "PTT On (Space)" : t("room.pushToTalk")}
             onClick={() => {
               const next = !pttEnabled;
               setPttEnabled(next);
@@ -720,9 +729,9 @@ const MeetingRoomPage = () => {
                 );
                 if (!vid) return;
                 if (document.pictureInPictureElement) {
-                  document.exitPictureInPicture().catch(() => {});
+                  document.exitPictureInPicture().catch(() => { });
                 } else {
-                  vid.requestPictureInPicture?.().catch(() => {});
+                  vid.requestPictureInPicture?.().catch(() => { });
                 }
               }}
             >
@@ -730,14 +739,14 @@ const MeetingRoomPage = () => {
             </ControlButton>
           )}
           <ControlButton
-            label={localMedia.cameraOff ? "Start video" : "Stop video"}
+            label={localMedia.cameraOff ? t("room.startVideo") : t("room.stopVideo")}
             onClick={room.toggleCamera}
             active={localMedia.cameraOff}
           >
             {localMedia.cameraOff ? <VideoOff size={20} /> : <Video size={20} />}
           </ControlButton>
           <ControlButton
-            label={room.blurEnabled ? "Disable blur" : "Background blur"}
+            label={room.blurEnabled ? t("room.disableBlur") : t("room.backgroundBlur")}
             onClick={room.toggleBackgroundBlur}
             disabled={localMedia.cameraOff}
             active={room.blurEnabled}
@@ -745,13 +754,13 @@ const MeetingRoomPage = () => {
             <Sparkles size={20} />
           </ControlButton>
           <ControlButton
-            label={localMedia.sharingScreen ? "Stop sharing" : "Share screen"}
+            label={localMedia.sharingScreen ? t("room.stopSharing") : t("room.shareScreen")}
             onClick={room.toggleScreenShare}
             active={localMedia.sharingScreen}
           >
             {localMedia.sharingScreen ? <MonitorOff size={20} /> : <Monitor size={20} />}
           </ControlButton>
-          <ControlButton label="Whiteboard" onClick={() => setBoardOpen((v) => !v)} active={boardOpen}>
+          <ControlButton label={t("room.whiteboard")} onClick={() => setBoardOpen((v) => !v)} active={boardOpen}>
             <span className="relative">
               <PenLine size={20} />
               {!boardOpen && strokeCount > seenStrokes && (
@@ -760,24 +769,24 @@ const MeetingRoomPage = () => {
             </span>
           </ControlButton>
           <ControlButton
-            label={localMedia.handRaised ? "Lower hand" : "Raise hand"}
+            label={localMedia.handRaised ? t("room.lowerHand") : t("room.raiseHand")}
             onClick={room.toggleRaiseHand}
             active={localMedia.handRaised}
           >
             <Hand size={20} />
           </ControlButton>
-          <ControlButton label="Reactions" onClick={(e) => setReactionAnchor(e.currentTarget)}>
+          <ControlButton label={t("room.reactions")} onClick={(e) => setReactionAnchor(e.currentTarget)}>
             <Smile size={20} />
           </ControlButton>
           <ControlButton
-            label={room.recording ? "Stop recording" : "Record meeting"}
+            label={room.recording ? t("room.stopRecording") : t("room.record")}
             onClick={room.toggleRecording}
             active={room.recording}
           >
             {room.recording ? <Square size={18} /> : <CircleDot size={20} />}
           </ControlButton>
           <ControlButton
-            label="Chat"
+            label={t("room.chat")}
             onClick={() => {
               setPanelTab("chat");
               setPanelOpen(true);
@@ -786,7 +795,7 @@ const MeetingRoomPage = () => {
             <MessageSquare size={20} />
           </ControlButton>
           <ControlButton
-            label="People"
+            label={t("room.people")}
             onClick={() => {
               setPanelTab("people");
               setPanelOpen(true);
@@ -794,18 +803,18 @@ const MeetingRoomPage = () => {
           >
             <Users size={20} />
           </ControlButton>
-          <ControlButton label="Devices" onClick={() => setDevicesOpen(true)}>
+          <ControlButton label={t("room.devices")} onClick={() => setDevicesOpen(true)}>
             <SlidersHorizontal size={20} />
           </ControlButton>
-          <ControlButton label="Leave meeting" onClick={handleLeave} danger wide>
+          <ControlButton label={t("room.leaveMeeting")} onClick={handleLeave} danger wide>
             <span className="flex items-center gap-2 text-sm font-semibold">
               <PhoneOff size={19} />
-              <span className="hidden sm:inline">Leave</span>
+              <span className="hidden sm:inline">{t("room.leave")}</span>
             </span>
           </ControlButton>
           {room.isHost && (
             <Button variant="danger-outline" size="sm" onClick={handleEndForAll}>
-              End for all
+              {t("room.endForAll")}
             </Button>
           )}
         </div>
@@ -830,7 +839,7 @@ const MeetingRoomPage = () => {
         </div>
       </Popover>
 
-      <Drawer open={panelOpen} onClose={() => setPanelOpen(false)} label="Meeting panel">
+      <Drawer open={panelOpen} onClose={() => setPanelOpen(false)} label={t("room.panel")}>
         {sideDrawer}
       </Drawer>
 

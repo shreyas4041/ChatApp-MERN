@@ -14,7 +14,7 @@ const createSfuSession = (roomCode, user) => {
   if (!isSfuConfigured()) {
     return {
       mode: "mesh",
-      maxParticipants: 6,
+      maxParticipants: null, // no limit on how many people can join
       configured: false,
       roomName: roomCode,
     };

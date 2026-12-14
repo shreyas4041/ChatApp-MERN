@@ -44,3 +44,15 @@ export const saveLocalDraft = (userId, conversationId, text, replyTo = null) => 
     // Ignore storage quota errors.
   }
 };
+
+// The unsent text for a chat: this browser's copy first, else the server's.
+export const draftOf = (userId, conversation) =>
+  (loadLocalDraft(userId, conversation._id).text || conversation.draft || "").trim();
+
+// Tells an open message box that its draft was deleted from the Drafts list.
+export const DRAFT_DISCARDED = "vynora:draft-discarded";
+
+export const discardLocalDraft = (userId, conversationId) => {
+  saveLocalDraft(userId, conversationId, "");
+  window.dispatchEvent(new CustomEvent(DRAFT_DISCARDED, { detail: conversationId }));
+};

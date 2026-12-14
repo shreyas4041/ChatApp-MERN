@@ -70,6 +70,8 @@ const conversationSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    // "Saved Messages": a private chat whose only member is its owner.
+    isSaved: { type: Boolean, default: false },
     // A channel is a group chat with a unique name that people can browse.
     isChannel: { type: Boolean, default: false },
     visibility: { type: String, enum: ["public", "private"], default: "private" },
@@ -151,6 +153,9 @@ const conversationSchema = new mongoose.Schema(
         text: { type: String, required: true, trim: true, maxlength: 240 },
         done: { type: Boolean, default: false },
         createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+        assignee: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+        dueAt: { type: Date, default: null },
+        reminderSentAt: { type: Date, default: null },
         updatedAt: { type: Date, default: Date.now },
       },
     ],
@@ -160,6 +165,12 @@ const conversationSchema = new mongoose.Schema(
 );
 
 conversationSchema.index({ members: 1, updatedAt: -1 });
+// One Saved Messages chat per person.
+conversationSchema.index(
+  { members: 1 },
+  { unique: true, partialFilterExpression: { isSaved: true } },
+);
+conversationSchema.index({ "tasks.dueAt": 1 }, { sparse: true });
 conversationSchema.index(
   { workspace: 1, name: 1 },
   { unique: true, partialFilterExpression: { isChannel: true } },

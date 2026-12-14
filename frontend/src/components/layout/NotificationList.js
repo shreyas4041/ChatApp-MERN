@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { formatDistanceToNowStrict } from "date-fns";
 import {
   AlarmClock,
+  CheckSquare,
   AtSign,
   Bell,
   Building2,
@@ -40,6 +41,7 @@ const LOOKS = {
   mention: { icon: AtSign, tone: "bg-violet-500", label: "Mention" },
   reply: { icon: Reply, tone: "bg-teal-500", label: "Reply" },
   reminder: { icon: AlarmClock, tone: "bg-amber-500", label: "Reminder" },
+  task: { icon: CheckSquare, tone: "bg-indigo-500", label: "Task" },
   missedCall: { icon: PhoneMissed, tone: "bg-danger", label: "Missed call" },
   call: { icon: PhoneCall, tone: "bg-success", label: "Call" },
   meeting: { icon: CalendarClock, tone: "bg-orange", label: "Meeting" },

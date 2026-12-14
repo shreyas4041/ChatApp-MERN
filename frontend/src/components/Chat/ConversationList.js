@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import {
   Archive,
@@ -6,6 +6,7 @@ import {
   AtSign,
   Bell,
   BellOff,
+  Bookmark,
   ChevronDown,
   ChevronRight,
   Compass,
@@ -15,14 +16,15 @@ import {
   Lock,
   MessageSquare,
   MoreVertical,
+  Pencil,
   Pin,
   PinOff,
   Plus,
   Search,
+  SlidersHorizontal,
   Trash2,
   Users,
 } from "lucide-react";
-import api from "../../api";
 import { Avatar, Button, Chip, CountBadge, IconButton, Input, Menu, MenuDivider, MenuItem, Modal, Skeleton, cn } from "../ui";
 import {
   archiveConversation,
@@ -30,10 +32,11 @@ import {
   fetchConversations,
   markConversationAsRead,
   muteConversation,
+  openSavedMessages,
   pinConversation,
   updateConversationCategory,
 } from "../../redux/actions/chatActions";
-import { loadLocalDraft } from "../../utils/drafts";
+import { draftOf } from "../../utils/drafts";
 import { useTranslation } from "../../i18n";
 import { goToMessage } from "../../redux/actions/threadActions";
 import { useNavigate } from "react-router-dom";
@@ -42,6 +45,12 @@ import WorkspaceSwitcher from "../Workspace/WorkspaceSwitcher";
 import CreateChannelModal from "../Workspace/CreateChannelModal";
 import BrowseChannelsModal from "../Workspace/BrowseChannelsModal";
 import FoldersModal from "./FoldersModal";
+import SearchFilters from "./SearchFilters";
+import useMessageSearch from "../../hooks/useMessageSearch";
+import { EMPTY_FILTERS, hasFilters } from "../../utils/searchParams";
+import { formatListTime, snippetOf } from "../../utils/chat";
+import { MeetingChatList, MeetingChatModal } from "./MeetingChats";
+import DraftsModal from "./DraftsModal";
 
 // Used until the user saves folders of their own.
 const DEFAULT_FOLDERS = [
@@ -51,9 +60,9 @@ const DEFAULT_FOLDERS = [
 ];
 
 const SECTIONS = [
-  { key: "starred", label: "Starred", match: (c) => c.isPinned },
-  { key: "channels", label: "Channels", match: (c) => !c.isPinned && c.isChannel },
-  { key: "direct", label: "Direct messages", match: (c) => !c.isPinned && !c.isChannel },
+  { key: "starred", labelKey: "side.starred", match: (c) => c.isPinned },
+  { key: "channels", labelKey: "side.channels", match: (c) => !c.isPinned && c.isChannel },
+  { key: "direct", labelKey: "side.direct", match: (c) => !c.isPinned && !c.isChannel },
 ];
 
 const SectionHeader = ({ label, collapsed, unread, onToggle, actions }) => (
@@ -74,16 +83,6 @@ const SectionHeader = ({ label, collapsed, unread, onToggle, actions }) => (
 
 const getOtherMember = (conversation, currentUser) =>
   conversation?.members?.find((m) => m._id !== currentUser?._id) || null;
-
-const formatTimestamp = (timestamp) => {
-  if (!timestamp) return "";
-  const date = new Date(timestamp);
-  const now = new Date();
-  if (date.toDateString() === now.toDateString()) {
-    return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  }
-  return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-};
 
 const RowSkeleton = () => (
   <div className="flex items-center gap-3 px-4 py-3">
@@ -114,18 +113,27 @@ const ConversationList = ({
   const myRole = useSelector((state) => state.workspaces.list.find((w) => w._id === state.workspaces.activeId)?.myRole);
 
   const [searchTerm, setSearchTerm] = useState("");
-  const [globalResults, setGlobalResults] = useState([]);
-  const [searchingMessages, setSearchingMessages] = useState(false);
+  const [searchFilters, setSearchFilters] = useState(EMPTY_FILTERS);
+  const [showFilters, setShowFilters] = useState(false);
+  // One letter matches nearly everything, so text search starts at two.
+  const messageQuery = searchTerm.trim().length >= 2 ? searchTerm : "";
+  const search = useMessageSearch("/messages/search", messageQuery, searchFilters);
   const [menu, setMenu] = useState({ anchor: null, id: null });
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [newAnchor, setNewAnchor] = useState(null);
-  const [dialog, setDialog] = useState(null); // "channel" | "browse" | "folders"
+  const [dialog, setDialog] = useState(null); // "channel" | "browse" | "folders" | "drafts"
+  const [view, setView] = useState(null); // null | "unread" | "meetings"
+  // A chat opened from the Unread list stays there while you're reading it.
+  const [openedUnreadId, setOpenedUnreadId] = useState(null);
+  const [meetingChat, setMeetingChat] = useState(null);
   const [collapsed, setCollapsed] = useState({});
   const [contextFilter, setContextFilter] = useState("all"); // "all" | "personal" | "workspace"
 
   const folders = savedFolders?.length ? savedFolders : DEFAULT_FOLDERS;
   const filters = [
     { key: "all", label: t("chat.all"), category: null, archived: false },
+    { key: "unread", label: t("side.unread"), view: "unread", category: null, archived: false },
+    { key: "meetings", label: t("side.meetingChats"), view: "meetings", category: null, archived: false },
     ...folders.map((f) => ({
       key: f.id,
       label: f.labelKey ? t(f.labelKey) : f.name,
@@ -138,30 +146,17 @@ const ConversationList = ({
   const menuConversation = conversations.find((c) => c._id === menu.id);
   const closeMenu = () => setMenu({ anchor: null, id: null });
 
-  useEffect(() => {
-    const q = searchTerm.trim();
-    if (q.length < 2) {
-      setGlobalResults([]);
-      setSearchingMessages(false);
-      return;
-    }
-    setSearchingMessages(true);
-    const timer = setTimeout(() => {
-      api
-        .get(`/messages/search?q=${encodeURIComponent(q)}`)
-        .then(({ data }) => setGlobalResults(data || []))
-        .catch(() => setGlobalResults([]))
-        .finally(() => setSearchingMessages(false));
-    }, 280);
-    return () => clearTimeout(timer);
-  }, [searchTerm]);
-
   const changeFilter = (filter) => {
     setSearchTerm("");
+    setSearchFilters(EMPTY_FILTERS);
+    setShowFilters(false);
+    setView(filter.view || null);
+    setOpenedUnreadId(null);
     dispatch(fetchConversations(filter.category, filter.archived));
   };
 
   const select = (conversation) => {
+    if (view === "unread") setOpenedUnreadId(conversation._id);
     onConversationSelect(conversation);
     if (unreadCounts[conversation._id] > 0) {
       dispatch(markConversationAsRead(conversation._id));
@@ -171,8 +166,9 @@ const ConversationList = ({
   const openMessageMatch = (msg) => dispatch(goToMessage(msg, navigate));
 
   const display = (conversation) => {
+    if (conversation.isSaved) return { name: t("chat.savedMessages") };
     if (conversation.isGroupChat) {
-      return { name: conversation.name || "New group", avatar: conversation.groupAvatar, presence: "offline" };
+      return { name: conversation.name || t("chat.newGroup"), avatar: conversation.groupAvatar, presence: "offline" };
     }
     const other = getOtherMember(conversation, currentUser);
     const live = liveUsers.find((u) => u._id === other?._id);
@@ -181,7 +177,7 @@ const ConversationList = ({
       (call.isCallInProgress || call.isReceivingCall || call.isMakingCall) &&
       [call.caller?._id, call.callee?._id].includes(other?._id);
     return {
-      name: other?.username || "Unknown user",
+      name: other?.username || t("chat.unknownUser"),
       avatar: other?.avatar,
       presence: peerInCall ? "busy" : online ? "online" : "offline",
     };
@@ -196,47 +192,70 @@ const ConversationList = ({
       if (contextFilter === "workspace") return Boolean(c.isChannel);
       return true;
     });
+    const shown =
+      view === "unread"
+        ? here.filter(
+            (c) =>
+              unreadCounts[c._id] > 0 ||
+              c.markedUnreadFrom ||
+              (c._id === openedUnreadId && c._id === activeConversationId),
+          )
+        : here;
     const term = searchTerm.trim().toLowerCase();
-    if (!term) return here;
-    return here.filter((conversation) => {
-      const name = conversation.isGroupChat
-        ? conversation.name
-        : getOtherMember(conversation, currentUser)?.username;
+    if (!term) return shown;
+    return shown.filter((conversation) => {
+      const name = conversation.isSaved
+        ? t("chat.savedMessages")
+        : conversation.isGroupChat
+          ? conversation.name
+          : getOtherMember(conversation, currentUser)?.username;
       return name?.toLowerCase().includes(term);
     });
-  }, [conversations, searchTerm, currentUser, workspaceId, contextFilter]);
+  }, [conversations, searchTerm, currentUser, workspaceId, contextFilter, t, view, unreadCounts, openedUnreadId, activeConversationId]);
+
+  const draftCount = conversations.filter((c) => draftOf(currentUser?._id, c)).length;
 
   const previewText = (conversation) => {
-    const localDraft = loadLocalDraft(currentUser?._id, conversation._id).text;
-    const draft = (localDraft || conversation.draft || "").trim();
+    const draft = draftOf(currentUser?._id, conversation);
     if (draft && conversation._id !== activeConversationId) {
       return { isDraft: true, text: draft };
     }
 
     const last = conversation.lastMessage;
-    if (!last) return { isDraft: false, text: conversation.isChannel ? "No messages yet" : conversation.isGroupChat ? "Group created" : "Say hello 👋" };
+    if (!last) {
+      const key = conversation.isSaved
+        ? "chat.savedHint"
+        : conversation.isChannel
+          ? "side.noMessages"
+          : conversation.isGroupChat
+            ? "side.groupCreated"
+            : "side.sayHello";
+      return { isDraft: false, text: t(key) };
+    }
     const senderId = last.sender?._id || last.sender;
     const mine = senderId === currentUser?._id;
     const who = last.botName
       ? `${last.botName}: `
       : mine
-      ? "You: "
+      ? conversation.isSaved
+        ? ""
+        : `${t("side.you")} `
       : conversation.isGroupChat && last.sender?.username
         ? `${last.sender.username}: `
         : "";
     const body =
       last.type && last.type !== "text" && last.type !== "html"
         ? {
-            image: "📷 Photo",
-            video: "🎬 Video",
-            audio: /^voice-message/.test(last.fileName || "") ? "🎤 Voice message" : "🎵 Audio",
+            image: t("side.photo"),
+            video: t("side.video"),
+            audio: t(/^voice-message/.test(last.fileName || "") ? "side.voice" : "side.audio"),
             gif: "🎞️ GIF",
             sticker: "✨ Sticker",
             poll: `📊 ${last.poll?.question || "Poll"}`,
             location: `📍 ${last.location?.label || "Location"}`,
             contact: `👤 ${last.sharedContact?.username || "Contact"}`,
-          }[last.type] || "📎 File"
-        : last.content || "Sent an attachment";
+          }[last.type] || t("side.file")
+        : last.content || t("side.attachment");
     return { isDraft: false, text: who + body };
   };
 
@@ -248,9 +267,9 @@ const ConversationList = ({
             <WorkspaceSwitcher />
             <div className="flex rounded-lg bg-elevated p-0.5 text-[11px]">
               {[
-                ["all", "All"],
-                ["personal", "Personal"],
-                ["workspace", "Work"],
+                ["all", t("side.contextAll")],
+                ["personal", t("side.contextPersonal")],
+                ["workspace", t("side.contextWork")],
               ].map(([key, label]) => (
                 <button
                   key={key}
@@ -266,26 +285,45 @@ const ConversationList = ({
               ))}
             </div>
           </div>
-          <IconButton label="New group or channel" tone="accent" onClick={(e) => setNewAnchor(e.currentTarget)}>
+          <IconButton label={t("side.newMenu")} tone="accent" onClick={(e) => setNewAnchor(e.currentTarget)}>
             <Plus size={19} />
           </IconButton>
         </div>
         <Input
           placeholder={t("chat.searchPlaceholder")}
-          aria-label="Search chats and messages"
+          aria-label={t("side.searchLabel")}
           startIcon={<Search size={17} />}
+          endAdornment={
+            <IconButton
+              size="sm"
+              label={t("search.filters")}
+              active={showFilters || hasFilters(searchFilters)}
+              onClick={() => setShowFilters((v) => !v)}
+            >
+              <SlidersHorizontal size={15} />
+            </IconButton>
+          }
           value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
           className="!h-10 !border-transparent !bg-elevated text-sm"
         />
+        {showFilters && (
+          <div className="mt-2">
+            <SearchFilters value={searchFilters} onChange={setSearchFilters} />
+          </div>
+        )}
 
         <div className="no-scrollbar -mx-4 mt-3 flex gap-2 overflow-x-auto px-4">
           {filters.map((filter) => (
-            <Chip key={filter.key} active={activeFilter === filter.key} onClick={() => changeFilter(filter)}>
+            <Chip
+              key={filter.key}
+              active={(view || activeFilter) === filter.key}
+              onClick={() => changeFilter(filter)}
+            >
               {filter.label}
             </Chip>
           ))}
-          <IconButton size="sm" label="Edit folders" onClick={() => setDialog("folders")}>
+          <IconButton size="sm" label={t("side.editFolders")} onClick={() => setDialog("folders")}>
             <FolderPlus size={16} />
           </IconButton>
         </div>
@@ -297,48 +335,68 @@ const ConversationList = ({
         onClick={() => navigate("/activity")}
         className="mx-2 mb-1 flex items-center gap-2.5 rounded-2xl px-2.5 py-2 text-left text-sm font-semibold text-ink hover:bg-elevated/60"
       >
-        <AtSign size={17} className="text-accent" /> Mentions & threads
+        <AtSign size={17} className="text-accent" /> {t("side.mentions")}
+      </button>
+      <button
+        type="button"
+        onClick={() => dispatch(openSavedMessages())}
+        className="mx-2 mb-1 flex items-center gap-2.5 rounded-2xl px-2.5 py-2 text-left text-sm font-semibold text-ink hover:bg-elevated/60"
+      >
+        <Bookmark size={17} className="text-accent" /> {t("saved.open")}
+      </button>
+      <button
+        type="button"
+        onClick={() => setDialog("drafts")}
+        className="mx-2 mb-1 flex items-center gap-2.5 rounded-2xl px-2.5 py-2 text-left text-sm font-semibold text-ink hover:bg-elevated/60"
+      >
+        <Pencil size={17} className="text-accent" />
+        <span className="flex-1">{t("side.drafts")}</span>
+        {draftCount > 0 && <span className="text-xs text-muted">{draftCount}</span>}
       </button>
 
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         {loadingConversations && conversations.length === 0 ? (
           [...Array(6)].map((_, i) => <RowSkeleton key={i} />)
-        ) : filtered.length === 0 && globalResults.length === 0 && !searchingMessages && (searchTerm.trim() || activeFilter !== "all") ? (
+        ) : view === "meetings" ? (
+          <MeetingChatList query={searchTerm} onOpen={setMeetingChat} />
+        ) : filtered.length === 0 && !search.active && (searchTerm.trim() || view || activeFilter !== "all") ? (
           <p className="px-6 py-14 text-center text-sm text-muted">
             {searchTerm.trim()
-              ? "No chats or messages match your search."
-              : activeFilter === "archived"
-                ? "No archived chats."
-                : "No chats in this folder yet."}
+              ? t("side.noMatch")
+              : view === "unread"
+                ? t("side.caughtUp")
+                : activeFilter === "archived"
+                ? t("side.noArchived")
+                : t("side.noInFolder")}
           </p>
         ) : (
           <>
             {!searchTerm.trim() && activeFilter === "all" && conversations.length === 0 && (
               <p className="px-6 py-6 text-center text-sm text-muted">
-                No conversations yet. Add a friend from People to start chatting.
+                {t("side.noConversations")}
               </p>
             )}
             {SECTIONS.map((section) => {
               const rows = filtered.filter(section.match);
               const isChannels = section.key === "channels";
               // Channels keeps its header even when empty, for the add buttons.
-              if (!rows.length && !(isChannels && !searchTerm.trim() && activeFilter === "all")) return null;
+              if (!rows.length && !(isChannels && !searchTerm.trim() && !view && activeFilter === "all")) return null;
               const hidden = collapsed[section.key] && !searchTerm.trim();
               return (
                 <div key={section.key}>
                   <SectionHeader
-                    label={section.label}
+                    label={t(section.labelKey)}
                     collapsed={hidden}
                     unread={rows.reduce((sum, c) => sum + (unreadCounts[c._id] || 0), 0)}
                     onToggle={() => setCollapsed((v) => ({ ...v, [section.key]: !v[section.key] }))}
                     actions={
                       isChannels && (
                         <>
-                          <IconButton size="sm" label="Browse channels" onClick={() => setDialog("browse")}>
+                          <IconButton size="sm" label={t("side.browse")} onClick={() => setDialog("browse")}>
                             <Compass size={15} />
                           </IconButton>
                           {myRole !== "guest" && (
-                            <IconButton size="sm" label="Create channel" onClick={() => setDialog("channel")}>
+                            <IconButton size="sm" label={t("side.createChannel")} onClick={() => setDialog("channel")}>
                               <Plus size={16} />
                             </IconButton>
                           )}
@@ -365,7 +423,11 @@ const ConversationList = ({
                     isActive ? "bg-elevated" : "hover:bg-elevated/60",
                   )}
                 >
-                  {conversation.isChannel ? (
+                  {conversation.isSaved ? (
+                    <span className="grid h-[46px] w-[46px] shrink-0 place-items-center rounded-full bg-accent text-on-accent">
+                      <Bookmark size={20} />
+                    </span>
+                  ) : conversation.isChannel ? (
                     <span className="grid h-[46px] w-[46px] shrink-0 place-items-center rounded-[28%] bg-elevated text-muted ring-1 ring-line">
                       {conversation.visibility === "private" ? <Lock size={19} /> : <Hash size={21} />}
                     </span>
@@ -379,11 +441,11 @@ const ConversationList = ({
                     <div className="flex items-center gap-1.5">
                       <p className="flex-1 truncate text-sm font-semibold text-ink">{name}</p>
                       {conversation.isMuted && (
-                        <BellOff size={12} className="shrink-0 text-faint" title="Muted" />
+                        <BellOff size={12} className="shrink-0 text-faint" title={t("chat.mutedTitle")} />
                       )}
                       {last && (
                         <span className="shrink-0 text-[11px] text-faint">
-                          {formatTimestamp(last.timestamp || last.createdAt)}
+                          {formatListTime(last.timestamp || last.createdAt)}
                         </span>
                       )}
                     </div>
@@ -391,7 +453,7 @@ const ConversationList = ({
                       <p className={cn("flex-1 truncate text-xs", unread ? "font-medium text-accent" : "text-muted")}>
                         {preview.isDraft ? (
                           <>
-                            <span className="font-semibold text-orange">Draft: </span>
+                            <span className="font-semibold text-orange">{t("side.draft")} </span>
                             {preview.text}
                           </>
                         ) : (
@@ -402,7 +464,7 @@ const ConversationList = ({
                         <span className="shrink-0 text-[11px] font-semibold text-success">🎧 {huddles[conversation._id].participantCount}</span>
                       )}
                       {unread === 0 && conversation.markedUnreadFrom && !isActive && (
-                        <span aria-label="Marked unread" className="h-2.5 w-2.5 shrink-0 rounded-full bg-orange" />
+                        <span aria-label={t("side.markedUnread")} className="h-2.5 w-2.5 shrink-0 rounded-full bg-orange" />
                       )}
                       {unread > 0 && !isActive && (
                         <CountBadge count={unread} tone={conversation.isMuted ? "accent" : "orange"} />
@@ -415,7 +477,7 @@ const ConversationList = ({
 
                   <IconButton
                     size="sm"
-                    label="Conversation options"
+                    label={t("side.options")}
                     onClick={(e) => {
                       e.stopPropagation();
                       setMenu({ anchor: e.currentTarget, id: conversation._id });
@@ -431,12 +493,16 @@ const ConversationList = ({
               );
             })}
 
-            {searchTerm.trim().length >= 2 && (
+            {search.active && (
               <div className="mt-3 border-t border-line pt-3">
                 <p className="px-2 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted">
-                  Messages {searchingMessages ? "(searching…)" : `(${globalResults.length})`}
+                  {t("side.messages")}{" "}
+                  {search.loading ? "…" : `(${search.results.length}${search.hasMore ? "+" : ""})`}
                 </p>
-                {globalResults.map((msg) => (
+                {!search.loading && search.results.length === 0 && (
+                  <p className="px-2.5 py-2 text-xs text-muted">{t("search.noResults")}</p>
+                )}
+                {search.results.map((msg) => (
                   <button
                     key={msg._id}
                     type="button"
@@ -449,14 +515,23 @@ const ConversationList = ({
                         {msg.conversation?.name || msg.sender?.username}
                       </p>
                       <p className="truncate text-xs text-muted">
-                        @{msg.sender?.username}: {msg.content || msg.fileName}
+                        @{msg.sender?.username}: {snippetOf(msg)}
                       </p>
                     </div>
                     <span className="shrink-0 text-[10px] text-faint">
-                      {formatTimestamp(msg.timestamp || msg.createdAt)}
+                      {formatListTime(msg.timestamp || msg.createdAt)}
                     </span>
                   </button>
                 ))}
+                {search.hasMore && !search.loading && (
+                  <button
+                    type="button"
+                    onClick={search.loadMore}
+                    className="w-full rounded-xl px-3 py-2 text-center text-xs font-semibold text-accent hover:bg-elevated"
+                  >
+                    {t("search.loadMore")}
+                  </button>
+                )}
               </div>
             )}
           </>
@@ -468,22 +543,22 @@ const ConversationList = ({
           icon={menuConversation?.isPinned ? <PinOff size={17} /> : <Pin size={17} />}
           onClick={() => dispatch(pinConversation(menu.id))}
         >
-          {menuConversation?.isPinned ? "Remove from Starred" : "Add to Starred"}
+          {menuConversation?.isPinned ? t("side.removeStar") : t("side.addStar")}
         </MenuItem>
         {menuConversation?.isMuted ? (
           <MenuItem icon={<Bell size={17} />} onClick={() => dispatch(muteConversation(menu.id, false))}>
-            Unmute notifications
+            {t("side.unmute")}
           </MenuItem>
         ) : (
           <>
             <MenuItem icon={<BellOff size={17} />} onClick={() => dispatch(muteConversation(menu.id, true, 60))}>
-              Mute for 1 hour
+              {t("side.mute1h")}
             </MenuItem>
             <MenuItem icon={<BellOff size={17} />} onClick={() => dispatch(muteConversation(menu.id, true, 480))}>
-              Mute for 8 hours
+              {t("side.mute8h")}
             </MenuItem>
             <MenuItem icon={<BellOff size={17} />} onClick={() => dispatch(muteConversation(menu.id, true, null))}>
-              Mute always
+              {t("side.muteAlways")}
             </MenuItem>
           </>
         )}
@@ -491,7 +566,7 @@ const ConversationList = ({
           icon={menuConversation?.isArchived ? <ArchiveRestore size={17} /> : <Archive size={17} />}
           onClick={() => dispatch(archiveConversation(menu.id))}
         >
-          {menuConversation?.isArchived ? "Unarchive" : "Archive"}
+          {menuConversation?.isArchived ? t("side.unarchive") : t("side.archive")}
         </MenuItem>
         <MenuDivider />
         {[{ id: "personal", name: "Personal" }, ...folders].map((folder) => (
@@ -501,7 +576,7 @@ const ConversationList = ({
             selected={(menuConversation?.category || "personal") === folder.id}
             onClick={() => dispatch(updateConversationCategory(menu.id, folder.id))}
           >
-            Move to {folder.name}
+            {t("side.moveTo", { folder: folder.id === "personal" ? t("side.contextPersonal") : folder.name })}
           </MenuItem>
         ))}
         <MenuDivider />
@@ -512,37 +587,49 @@ const ConversationList = ({
             if (menuConversation) setDeleteTarget(menuConversation);
           }}
         >
-          Delete conversation
+          {t("side.delete")}
         </MenuItem>
       </Menu>
 
       <Menu open={Boolean(newAnchor)} anchorEl={newAnchor} onClose={() => setNewAnchor(null)} placement="bottom-end">
         <MenuItem icon={<Users size={17} />} onClick={onOpenCreateGroupModal}>
-          New group
+          {t("side.newGroup")}
         </MenuItem>
         {myRole !== "guest" && (
           <MenuItem icon={<Hash size={17} />} onClick={() => setDialog("channel")}>
-            New channel
+            {t("side.newChannel")}
           </MenuItem>
         )}
         <MenuItem icon={<Compass size={17} />} onClick={() => setDialog("browse")}>
-          Browse channels
+          {t("side.browse")}
         </MenuItem>
       </Menu>
       <CreateChannelModal open={dialog === "channel"} onClose={() => setDialog(null)} />
       <BrowseChannelsModal open={dialog === "browse"} onClose={() => setDialog(null)} onCreate={() => setDialog("channel")} />
       <FoldersModal open={dialog === "folders"} onClose={() => setDialog(null)} folders={folders} />
+      {dialog === "drafts" && (
+        <DraftsModal
+          conversations={conversations}
+          currentUserId={currentUser?._id}
+          nameFor={(conversation) => display(conversation).name}
+          onSelect={select}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {meetingChat && (
+        <MeetingChatModal key={meetingChat.code} chat={meetingChat} onClose={() => setMeetingChat(null)} />
+      )}
 
       <Modal
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
-        title="Delete conversation?"
+        title={t("side.deleteTitle")}
         size="sm"
         mobileFull={false}
         footer={
           <>
             <Button variant="ghost" onClick={() => setDeleteTarget(null)}>
-              Cancel
+              {t("common.cancel")}
             </Button>
             <Button
               variant="outline"
@@ -552,7 +639,7 @@ const ConversationList = ({
                 dispatch(deleteConversation(targetId, "me"));
               }}
             >
-              Delete for me
+              {t("chat.deleteForMe")}
             </Button>
             {(!deleteTarget?.isGroupChat ||
               deleteTarget?.admin?._id === currentUserId ||
@@ -566,14 +653,14 @@ const ConversationList = ({
                   dispatch(deleteConversation(targetId, "everyone"));
                 }}
               >
-                Delete for everyone
+                {t("chat.deleteForEveryone")}
               </Button>
             )}
           </>
         }
       >
         <p className="text-sm text-muted">
-          “Delete for me” hides this conversation and clears old messages from your view. If the other person messages later, the chat reopens cleanly without old history.
+          {t("side.deleteHint")}
         </p>
       </Modal>
     </div>

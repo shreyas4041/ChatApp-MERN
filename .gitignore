@@ -17,6 +17,10 @@ backend/.vapid.json
 frontend/build/
 dist/
 
+# Playwright
+test-results/
+playwright-report/
+
 # Uploaded runtime media (keep default avatar)
 backend/uploads/*
 !backend/uploads/default.jpg

@@ -582,6 +582,74 @@ test("new features", async (t) => {
     assert.equal((await joined).participantCount, 1);
   });
 
+  await t.test("live: more than six people can be in one meeting", { skip: !ioClient }, async () => {
+    const meeting = await ok("/meetings", { method: "POST", token: users.ann.token, body: { title: "All hands" } }, 201);
+    const guests = ["ann", "ben", "cat", "dan"];
+    for (const name of ["eve", "fay", "gus", "hal"]) {
+      await register(name);
+      guests.push(name);
+    }
+
+    const joined = [];
+    for (const name of guests) {
+      const socket = await connect(users[name].token);
+      const reply = await emit(socket, "meeting:join", { code: meeting.code });
+      assert.equal(reply.ok, true, `${name}: ${reply.error}`);
+      assert.equal(reply.participants.length, joined.length);
+      joined.push(socket);
+    }
+    joined.forEach((socket) => socket.emit("meeting:leave"));
+    await pause(300);
+  });
+
+  await t.test("live: meeting chat is saved, and only for people in the meeting", { skip: !ioClient }, async () => {
+    const { ann, ben, cat } = users;
+    const meeting = await ok(
+      "/meetings",
+      { method: "POST", token: ann.token, body: { title: "Planning", inviteeIds: [ben.id] } },
+      201,
+    );
+    const url = `/meetings/${meeting.code}/chat`;
+    const host = await connect(ann.token);
+    const invitee = await connect(ben.token);
+    const outsider = await connect(cat.token);
+    assert.equal((await emit(host, "meeting:join", { code: meeting.code })).ok, true);
+
+    // An invitee hears about it without being in the room.
+    const heard = next(invitee, "meetingChatMessage");
+    host.emit("meeting:chat", { text: "agenda is in the doc" });
+    assert.equal((await heard).text, "agenda is in the doc");
+
+    // A stranger can neither read nor write.
+    assert.equal((await api(url, { token: cat.token })).status, 403);
+    assert.equal((await api(url, { method: "POST", token: cat.token, body: { text: "hi" } })).status, 403);
+    assert.ok(!(await ok("/meetings/chats", { token: cat.token })).some((c) => c.code === meeting.code));
+
+    // A reply from outside the room reaches the people inside it.
+    const inRoom = next(host, "meeting:chat");
+    await ok(url, { method: "POST", token: ben.token, body: { text: "thanks" } }, 201);
+    assert.equal((await inRoom).text, "thanks");
+    assert.equal((await api(url, { method: "POST", token: ben.token, body: { text: "  " } })).status, 400);
+
+    // Joining shows what was said; being removed takes it away again.
+    const joined = await emit(outsider, "meeting:join", { code: meeting.code });
+    assert.deepEqual(joined.chatLog.map((m) => m.text), ["agenda is in the doc", "thanks"]);
+    assert.equal((await api(url, { token: cat.token })).status, 200);
+    const kicked = next(outsider, "meeting:kicked");
+    host.emit("meeting:kick", { userId: cat.id });
+    await kicked;
+    assert.equal((await api(url, { token: cat.token })).status, 403);
+
+    // Still there after the meeting is over.
+    await ok(`/meetings/${meeting.code}/end`, { method: "POST", token: ann.token });
+    const saved = await ok(url, { token: ann.token });
+    assert.equal(saved.status, "ended");
+    assert.equal(saved.messages.length, 2);
+    assert.equal(saved.messages[0].user.email, undefined);
+    const row = (await ok("/meetings/chats", { token: ben.token })).find((c) => c.code === meeting.code);
+    assert.equal(row.lastMessage.text, "thanks");
+  });
+
   await t.test("export my data and delete my account", async () => {
     const { ann, ben } = users;
     const data = await ok("/users/me/export", { token: ann.token });

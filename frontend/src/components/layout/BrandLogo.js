@@ -13,9 +13,9 @@ export const BrandMark = ({ size = 40, className }) => {
       <svg width={size} height={size} viewBox="0 0 64 64" fill="none" aria-hidden="true">
         <defs>
           <linearGradient id={gradId} x1="4" y1="4" x2="60" y2="60" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#4F46E5" />
-            <stop offset="55%" stopColor="#7C3AED" />
-            <stop offset="100%" stopColor="#0EA5E9" />
+            <stop offset="0%" stopColor="#059669" />
+            <stop offset="55%" stopColor="#0D9488" />
+            <stop offset="100%" stopColor="#34D399" />
           </linearGradient>
         </defs>
         <rect width="64" height="64" rx="17" fill={`url(#${gradId})`} />

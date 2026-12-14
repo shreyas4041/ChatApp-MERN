@@ -13,17 +13,19 @@ const PageCard = ({ className, children }) => (
   </div>
 );
 
-// Page content, using the whole panel width.
+// Centered, comfortable reading width on large monitors while staying full-width on phones.
 export const PageBody = ({ className, children }) => (
-  <div className={cn("w-full px-4 pb-10 pt-6 sm:px-8 sm:pt-8", className)}>{children}</div>
+  <div className={cn("mx-auto w-full max-w-4xl px-4 pb-10 pt-5 sm:px-8 sm:pt-7", className)}>
+    {children}
+  </div>
 );
 
-// Large title, short explanation and the page's main buttons.
+// Clean title, short explanation and the page's main buttons.
 export const PageHeader = ({ title, subtitle, actions }) => (
-  <header className="mb-6 flex flex-wrap items-end justify-between gap-3">
+  <header className="mb-5 flex flex-wrap items-end justify-between gap-3">
     <div className="min-w-0">
-      <h1 className="text-[28px] font-extrabold leading-tight tracking-tight text-ink">{title}</h1>
-      {subtitle && <p className="mt-1 text-sm text-muted">{subtitle}</p>}
+      <h1 className="text-xl font-bold leading-tight tracking-tight text-ink sm:text-2xl">{title}</h1>
+      {subtitle && <p className="mt-1 text-xs text-muted sm:text-sm">{subtitle}</p>}
     </div>
     {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
   </header>

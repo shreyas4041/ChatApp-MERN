@@ -38,6 +38,10 @@ const meetingSchema = new mongoose.Schema(
     },
     startedAt: Date,
     endedAt: Date,
+    // When something was last said in the meeting chat (null = nothing yet).
+    lastChatAt: { type: Date, default: null },
+    // People the host removed or turned away: they can't read the chat.
+    chatRemoved: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
     attendance: [
       {
         _id: false,

@@ -46,6 +46,8 @@ const {
   addTask,
   updateTask,
   deleteTask,
+  listMyTasks,
+  openSavedMessages,
 } = wrapController(conversationControllerModule);
 const { avatarUpload } = require("../middleware/avatarUpload");
 const {
@@ -59,6 +61,10 @@ router
   .route("/")
   .post(protect, profileUpdateLimiter, accessOrCreateConversation) // Create or access a 1-on-1 conversation
   .get(protect, fetchConversations); // Fetch all conversations for the user
+
+// Fixed paths come before the /:conversationId routes.
+router.post("/saved", protect, profileUpdateLimiter, openSavedMessages);
+router.get("/tasks/mine", protect, listMyTasks);
 
 // Group chat routes
 router.route("/group").post(protect, profileUpdateLimiter, createGroupChat); // Create a group chat

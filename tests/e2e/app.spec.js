@@ -1,47 +1,54 @@
 const { test, expect } = require("@playwright/test");
+const { PASSWORD, uniqueName, createFriends, openAs, openChat, sendMessage, bubble } = require("./helpers");
 
-/**
- * Two-browser real-time E2E spec covering registration, live messaging,
- * thread replies, and meeting room navigation.
- *
- * Run against a running frontend + backend:
- *   npx playwright test
- */
-test.describe("Vynora Two-Browser Real-Time Flows", () => {
-  test("two users exchange live messages and thread replies", async ({ browser }) => {
-    const suffix = Date.now();
-    const aliceCtx = await browser.newContext();
-    const bobCtx = await browser.newContext();
-    const alice = await aliceCtx.newPage();
-    const bob = await bobCtx.newPage();
+test("a new person can sign up and lands in the app", async ({ page }) => {
+  const username = uniqueName("newbie");
+  await page.goto("/auth");
+  await page.getByRole("button", { name: "Create an account" }).click();
+  await page.getByLabel("First name").fill("New");
+  await page.getByLabel("Last name").fill("Person");
+  await page.getByLabel("Username").fill(username);
+  await page.getByLabel("Email", { exact: true }).fill(`${username}@example.com`);
+  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await page.getByLabel("Confirm password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Create account", exact: true }).click();
+  await expect(page).toHaveURL(/\/chat/);
+});
 
-    const registerUser = async (page, username) => {
-      await page.goto("/register");
-      await page.getByLabel(/username/i).fill(username);
-      await page.getByLabel(/email/i).fill(`${username}@example.com`);
-      await page.getByLabel(/password/i).first().fill("StrongPass123!");
-      await page.getByRole("button", { name: /create account|sign up|register/i }).click();
-      await expect(page).toHaveURL(/\/(chat|people|$)/);
-    };
+test("two people exchange messages live", async ({ browser, request }) => {
+  const { alice, bob } = await createFriends(request);
+  const alicePage = await openAs(browser, alice);
+  const bobPage = await openAs(browser, bob);
+  await openChat(alicePage, bob.username);
+  await openChat(bobPage, alice.username);
 
-    const aliceName = `alice_${suffix}`;
-    const bobName = `bob_${suffix}`;
-    await Promise.all([registerUser(alice, aliceName), registerUser(bob, bobName)]);
+  await sendMessage(alicePage, "Hello Bob, are you there?");
+  await expect(bubble(bobPage, "Hello Bob, are you there?")).toBeVisible();
 
-    // Bob discovers Alice on People / starts DM or vice versa.
-    await alice.goto("/people");
-    await alice.getByPlaceholder(/search/i).fill(bobName);
-    await alice.getByRole("button", { name: /message|chat/i }).first().click();
+  await sendMessage(bobPage, "Yes, right here.");
+  await expect(bubble(alicePage, "Yes, right here.")).toBeVisible();
 
-    const msgText = `Hello from E2E ${suffix}`;
-    await alice.getByPlaceholder(/message/i).fill(msgText);
-    await alice.keyboard.press("Enter");
+  await alicePage.context().close();
+  await bobPage.context().close();
+});
 
-    await expect(alice.getByText(msgText)).toBeVisible();
-    await bob.goto("/");
-    await expect(bob.getByText(msgText)).toBeVisible();
+test("one person calls, the other answers, and either can hang up", async ({ browser, request }) => {
+  const { alice, bob } = await createFriends(request);
+  const alicePage = await openAs(browser, alice);
+  const bobPage = await openAs(browser, bob);
+  await openChat(alicePage, bob.username);
 
-    await aliceCtx.close();
-    await bobCtx.close();
-  });
+  await alicePage.getByRole("button", { name: "Voice call", exact: true }).click();
+  await bobPage.getByRole("button", { name: "Accept call" }).click();
+
+  // Both sides show the running call.
+  await expect(alicePage.getByRole("button", { name: "End call" })).toBeVisible();
+  await expect(alicePage.getByText(/^\d\d:\d\d$/).first()).toBeVisible({ timeout: 30_000 });
+  await expect(bobPage.getByText(/^\d\d:\d\d$/).first()).toBeVisible({ timeout: 30_000 });
+
+  await bobPage.getByRole("button", { name: "End call" }).click();
+  await expect(alicePage.getByRole("button", { name: "End call" })).toBeHidden();
+
+  await alicePage.context().close();
+  await bobPage.context().close();
 });

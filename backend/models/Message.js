@@ -90,10 +90,14 @@ const messageSchema = new mongoose.Schema(
       question: { type: String, maxlength: 300 },
       allowMultiple: { type: Boolean, default: false },
       closed: { type: Boolean, default: false },
+      // Anonymous polls only publish a count; voters live in PollVote.
+      anonymous: { type: Boolean, default: false },
+      closesAt: { type: Date, default: null },
       options: [
         {
           text: { type: String, maxlength: 120 },
           votes: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
+          voteCount: { type: Number, default: 0 },
         },
       ],
     },
@@ -176,6 +180,7 @@ const messageSchema = new mongoose.Schema(
 messageSchema.index({ conversation: 1, timestamp: -1 });
 messageSchema.index({ threadRoot: 1, timestamp: 1 });
 messageSchema.index({ mentions: 1, timestamp: -1 });
+messageSchema.index({ "poll.closesAt": 1 }, { sparse: true });
 messageSchema.index({ content: "text", fileName: "text" });
 
 module.exports = mongoose.model("Message", messageSchema);

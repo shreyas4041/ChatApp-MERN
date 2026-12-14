@@ -34,6 +34,8 @@ const notificationSchema = new mongoose.Schema(
         "mention",
         "groupCallStarted",
         "reminder",
+        "taskAssigned",
+        "taskDue",
         "threadReply",
         "channelInvite",
         "workspaceInvite",

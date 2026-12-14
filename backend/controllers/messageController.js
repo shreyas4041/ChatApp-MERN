@@ -12,8 +12,10 @@ const MessageReminder = require("../models/MessageReminder");
 const { isValidReaction } = require("../utils/emoji");
 const { fetchLinkPreview } = require("../services/linkPreviewService");
 const { SENDER_FIELDS, idOf, isGroupAdmin } = require("../utils/conversationService");
-const { escapeRegex, isValidObjectId, isNonEmptyString } = require("../utils/validation");
+const { isValidObjectId, isNonEmptyString } = require("../utils/validation");
 const { translateText } = require("../services/translationService");
+const { isPollClosed, toggleChoice, myAnonymousVotes, voteAnonymously } = require("../services/pollService");
+const { PAGE_SIZE, searchConditions } = require("../utils/messageSearch");
 
 const CURATED_GIFS = [
   { id: "gif-wave", title: "Wave Hello", url: "https://media.giphy.com/media/v1.Y2lkPTc5MGI3NjExN3h4cDZ3cXJ0ZTRxYXoxY3Q3a3Z2M3p3M3h4cDZ3cXJ0ZTRxYXoxJmVwPXYxX2dpZnNfc2VhcmNoJmN0PWc/3o7abB06u9bNzA8lu8/giphy.gif", previewText: "👋 Hello!" },
@@ -222,32 +224,21 @@ exports.removeReaction = async (req, res) => {
 
 // GET /api/messages/search?q=
 exports.searchAllMessages = async (req, res) => {
-  const q = typeof req.query.q === "string" ? req.query.q.trim() : "";
-  if (!q) return res.json([]);
+  const conditions = searchConditions(req.query);
+  if (!conditions) return res.json([]);
 
   const myConvs = await Conversation.find({ members: req.user._id }).select("_id");
   const convIds = myConvs.map((c) => c._id);
   if (!convIds.length) return res.json([]);
 
-  const pattern = new RegExp(escapeRegex(q.slice(0, 100)), "i");
-  const now = new Date();
   const results = await populateMessage(
     Message.find({
       conversation: { $in: convIds },
       deletedFor: { $ne: req.user._id },
-      $and: [
-        { $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] },
-        {
-          $or: [
-            { content: pattern },
-            { fileName: pattern },
-            { "poll.question": pattern },
-          ],
-        },
-      ],
+      $and: conditions,
     })
       .sort({ timestamp: -1 })
-      .limit(40),
+      .limit(PAGE_SIZE),
   ).lean();
 
   res.json(results);
@@ -296,7 +287,8 @@ exports.getStarredMessages = async (req, res) => {
 
 // POST /api/messages/poll
 exports.createPoll = async (req, res) => {
-  const { conversationId, question, options, allowMultiple = false, replyTo } = req.body || {};
+  const { conversationId, question, options, allowMultiple = false, anonymous = false, closesAt, replyTo } =
+    req.body || {};
   if (!isValidObjectId(conversationId)) {
     return res.status(400).json({ message: "Valid conversationId is required." });
   }
@@ -315,6 +307,15 @@ exports.createPoll = async (req, res) => {
     return res.status(400).json({ message: "At least 2 non-empty options are required." });
   }
 
+  let endsAt = null;
+  if (closesAt) {
+    endsAt = new Date(closesAt);
+    const ahead = endsAt.getTime() - Date.now();
+    if (!(ahead > 0 && ahead <= 90 * 24 * 3600 * 1000)) {
+      return res.status(400).json({ message: "Pick an end time in the next 90 days." });
+    }
+  }
+
   const populated = await createAndBroadcastMessage({
     senderId: req.user._id,
     conversationId,
@@ -326,6 +327,8 @@ exports.createPoll = async (req, res) => {
         question: question.trim(),
         allowMultiple: Boolean(allowMultiple),
         closed: false,
+        anonymous: Boolean(anonymous),
+        closesAt: endsAt,
         options: cleanOptions.map((text) => ({ text: text.slice(0, 120), votes: [] })),
       },
     },
@@ -343,7 +346,7 @@ exports.votePoll = async (req, res) => {
   if (message.type !== "poll" || !message.poll) {
     return res.status(400).json({ message: "This message is not a poll." });
   }
-  if (message.poll.closed) {
+  if (isPollClosed(message.poll)) {
     return res.status(400).json({ message: "This poll is closed." });
   }
 
@@ -352,24 +355,33 @@ exports.votePoll = async (req, res) => {
   if (!option) return res.status(404).json({ message: "Poll option not found." });
 
   const uid = idOf(req.user._id);
-  const alreadyVotedThis = option.votes.some((v) => idOf(v) === uid);
-
-  if (!message.poll.allowMultiple) {
+  let myVotes = null;
+  if (message.poll.anonymous) {
+    myVotes = await voteAnonymously(message, req.user._id, optionId);
+  } else {
+    const current = message.poll.options
+      .filter((o) => o.votes.some((v) => idOf(v) === uid))
+      .map((o) => String(o._id));
+    const next = toggleChoice(current, optionId, message.poll.allowMultiple);
     message.poll.options.forEach((o) => {
       o.votes = o.votes.filter((v) => idOf(v) !== uid);
+      if (next.includes(String(o._id))) o.votes.push(req.user._id);
+      o.voteCount = o.votes.length;
     });
-  }
-
-  if (alreadyVotedThis) {
-    option.votes = option.votes.filter((v) => idOf(v) !== uid);
-  } else {
-    option.votes.push(req.user._id);
   }
 
   await message.save();
   const updated = await populateMessage(Message.findById(message._id));
   broadcastUpdate(conversation, updated);
-  res.json(updated);
+  // Only the voter learns their own anonymous choice.
+  res.json(myVotes ? { ...updated.toObject(), myVotes } : updated);
+};
+
+// GET /api/messages/:messageId/poll/my-vote  (anonymous polls)
+exports.getMyPollVote = async (req, res) => {
+  const access = await getAccessibleMessage(req, res);
+  if (!access) return;
+  res.json({ myVotes: await myAnonymousVotes(access.message._id, req.user._id) });
 };
 
 // POST /api/messages/:messageId/poll/close

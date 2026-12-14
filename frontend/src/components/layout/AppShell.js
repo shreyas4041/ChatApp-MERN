@@ -167,7 +167,7 @@ const AppShell = () => {
       {isDesktop && (
         <nav
           aria-label="Main navigation"
-          className="no-scrollbar flex w-[82px] shrink-0 flex-col items-center gap-1 overflow-y-auto py-4"
+          className="no-scrollbar flex w-[70px] shrink-0 flex-col items-center gap-1 overflow-y-auto py-3"
         >
           <BrandMark size={40} className="mb-5" />
 

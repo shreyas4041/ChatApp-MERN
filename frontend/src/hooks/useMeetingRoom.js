@@ -5,6 +5,7 @@ import { fetchIceServers } from "../redux/actions/callActions";
 import { getSocket } from "../services/socketService";
 import { createBlurredVideoTrack } from "../utils/backgroundBlur";
 import { createCallRecorder, uploadRecordingToVault } from "../utils/callRecorder";
+import { applyVideoLimits } from "../utils/meshVideo";
 
 const waitForSocket = () =>
   new Promise((resolve, reject) => {
@@ -73,17 +74,27 @@ export default function useMeetingRoom(code) {
     }));
   }, []);
 
+  // Fit the video we send to the number of people we are sending it to.
+  const tuneOutgoingVideo = useCallback(() => {
+    const peerCount = peersRef.current.size;
+    const sharingScreen = Boolean(screenTrackRef.current);
+    peersRef.current.forEach(({ videoSender }) => {
+      applyVideoLimits(videoSender, peerCount, sharingScreen).catch(() => {});
+    });
+  }, []);
+
   const removeParticipant = useCallback((userId) => {
     const peer = peersRef.current.get(userId);
     if (peer) {
       peer.pc.close();
       peersRef.current.delete(userId);
+      tuneOutgoingVideo();
     }
     setParticipants((prev) => {
       const { [userId]: _removed, ...rest } = prev;
       return rest;
     });
-  }, []);
+  }, [tuneOutgoingVideo]);
 
   const rebuildPreview = useCallback(() => {
     const video =
@@ -97,7 +108,8 @@ export default function useMeetingRoom(code) {
     peersRef.current.forEach(({ videoSender }) => {
       videoSender?.replaceTrack(track || null).catch(() => {});
     });
-  }, []);
+    tuneOutgoingVideo();
+  }, [tuneOutgoingVideo]);
 
   // `video: false` joins with the microphone only (channel huddles).
   const startLocalMedia = useCallback(async ({ video = true } = {}) => {
@@ -486,6 +498,7 @@ export default function useMeetingRoom(code) {
             await pc.setLocalDescription(answer);
             socketRef.current?.emit("meeting:signal", { to: from, signal: { description: pc.localDescription } });
           }
+          tuneOutgoingVideo();
         } else if (signal.candidate) {
           if (pc.remoteDescription) await pc.addIceCandidate(signal.candidate).catch(() => {});
           else peer.pendingCandidates.push(signal.candidate);
@@ -494,7 +507,7 @@ export default function useMeetingRoom(code) {
         console.error("Meeting signal error:", err);
       }
     },
-    [createPeer],
+    [createPeer, tuneOutgoingVideo],
   );
 
   const teardown = useCallback(() => {
