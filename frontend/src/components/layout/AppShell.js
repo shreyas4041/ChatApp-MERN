@@ -155,165 +155,165 @@ const AppShell = () => {
 
   return (
     <div className={cn("app-viewport w-full overflow-hidden", !isDesktop && "bg-canvas")}>
-    <div
-      className={cn(
-        "flex h-full w-full overflow-hidden",
-        isDesktop
-          ? "flex-row bg-page p-1.5 dark:bg-frame"
-          : "flex-col",
-      )}
-    >
-      {/* ===== Rail: tablets (landscape) and desktops ===== */}
-      {isDesktop && (
-        <nav
-          aria-label="Main navigation"
-          className="no-scrollbar mr-1.5 flex w-[70px] shrink-0 flex-col items-center gap-1 overflow-y-auto rounded-2xl bg-frame py-3"
-        >
-          <BrandMark size={40} className="mb-5" />
-
-          {NAV_ITEMS.map(({ labelKey, path, icon }) => (
-            <RailItem
-              key={path}
-              label={t(labelKey)}
-              icon={icon}
-              badge={badgeFor(path)}
-              selected={activePath === path}
-              onClick={() => navigate(path)}
-            />
-          ))}
-          <RailItem
-            label={t("nav.alerts")}
-            icon={Bell}
-            badge={unreadNotifications}
-            selected={Boolean(notificationAnchor)}
-            onClick={(e) => setNotificationAnchor(e.currentTarget)}
-          />
-
-          <div className="my-2 h-px w-9 shrink-0 bg-white/10" />
-
-          <RailItem
-            label={t("nav.settings")}
-            icon={Settings}
-            selected={activePath === "/profile"}
-            onClick={() => navigate("/profile")}
-          />
-          {user?.role === "admin" && (
-            <RailItem
-              label={t("nav.admin")}
-              icon={Shield}
-              selected={location.pathname.startsWith("/admin")}
-              onClick={() => navigate("/admin")}
-            />
-          )}
-          <RailItem
-            label={themeMode === "dark" ? "Light" : "Dark"}
-            icon={themeMode === "dark" ? Sun : Moon}
-            onClick={() => dispatch(toggleTheme())}
-          />
-          {canInstall && (
-            <RailItem
-              label={t("pwa.install")}
-              icon={Download}
-              onClick={() => promptInstallApp()}
-            />
-          )}
-
-          <div className="min-h-2 flex-1" />
-
-          <button
-            type="button"
-            aria-label="Account menu"
-            onClick={(e) => setMenuAnchor(e.currentTarget)}
-            className="mb-1 rounded-2xl transition hover:opacity-80"
-          >
-            <Avatar src={user?.avatar} name={user?.username} size={40} />
-          </button>
-          <RailItem label={t("nav.logout")} icon={LogOut} onClick={handleLogout} />
-        </nav>
-      )}
-
-      {/* ===== Routed page ===== */}
-      <main className="flex min-h-0 min-w-0 flex-1 flex-col gap-1.5 overflow-hidden">
-        {isOffline && (
-          <div className="flex shrink-0 items-center justify-center gap-2 rounded-2xl bg-warn/15 px-3 py-1.5 text-xs font-medium text-ink">
-            <WifiOff size={14} className="shrink-0 text-warn" />
-            <span>{t("pwa.offline")}</span>
-          </div>
+      <div
+        className={cn(
+          "flex h-full w-full overflow-hidden",
+          isDesktop
+            ? "flex-row bg-page p-1.5 dark:bg-frame"
+            : "flex-col",
         )}
-        <div className="flex min-h-0 min-w-0 flex-1 gap-1.5 overflow-hidden">
-          <Outlet />
-        </div>
-      </main>
+      >
+        {/* ===== Rail: tablets (landscape) and desktops ===== */}
+        {isDesktop && (
+          <nav
+            aria-label="Main navigation"
+            className="no-scrollbar mr-1.5 flex w-[70px] shrink-0 flex-col items-center gap-1 overflow-y-auto rounded-2xl bg-frame py-3"
+          >
+            <BrandMark size={40} className="mb-5" />
 
-      {/* ===== Phones and portrait tablets: bottom tab bar ===== */}
-      {!isDesktop && !inFullScreenChat && (
-        <nav
-          aria-label="Main navigation"
-          className="safe-bottom shrink-0 border-t border-line bg-surface/95 backdrop-blur"
-        >
-          <div className="flex h-16 items-stretch justify-around px-1">
-            {NAV_ITEMS.map(({ labelKey, path, icon: Icon }) => {
-              const selected = activePath === path;
-              return (
-                <button
-                  key={path}
-                  onClick={() => navigate(path)}
-                  className={cn(
-                    "flex min-w-0 flex-1 flex-col items-center justify-center gap-1 text-[10.5px] font-semibold transition",
-                    selected ? "text-accent" : "text-muted",
-                  )}
-                >
-                  <span
+            {NAV_ITEMS.map(({ labelKey, path, icon }) => (
+              <RailItem
+                key={path}
+                label={t(labelKey)}
+                icon={icon}
+                badge={badgeFor(path)}
+                selected={activePath === path}
+                onClick={() => navigate(path)}
+              />
+            ))}
+            <RailItem
+              label={t("nav.alerts")}
+              icon={Bell}
+              badge={unreadNotifications}
+              selected={Boolean(notificationAnchor)}
+              onClick={(e) => setNotificationAnchor(e.currentTarget)}
+            />
+
+            <div className="my-2 h-px w-9 shrink-0 bg-white/10" />
+
+            <RailItem
+              label={t("nav.settings")}
+              icon={Settings}
+              selected={activePath === "/profile"}
+              onClick={() => navigate("/profile")}
+            />
+            {user?.role === "admin" && (
+              <RailItem
+                label={t("nav.admin")}
+                icon={Shield}
+                selected={location.pathname.startsWith("/admin")}
+                onClick={() => navigate("/admin")}
+              />
+            )}
+            <RailItem
+              label={themeMode === "dark" ? "Light" : "Dark"}
+              icon={themeMode === "dark" ? Sun : Moon}
+              onClick={() => dispatch(toggleTheme())}
+            />
+            {canInstall && (
+              <RailItem
+                label={t("pwa.install")}
+                icon={Download}
+                onClick={() => promptInstallApp()}
+              />
+            )}
+
+            <div className="min-h-2 flex-1" />
+
+            <button
+              type="button"
+              aria-label="Account menu"
+              onClick={(e) => setMenuAnchor(e.currentTarget)}
+              className="mb-1 rounded-2xl transition hover:opacity-80"
+            >
+              <Avatar src={user?.avatar} name={user?.username} size={40} />
+            </button>
+            <RailItem label={t("nav.logout")} icon={LogOut} onClick={handleLogout} />
+          </nav>
+        )}
+
+        {/* ===== Routed page ===== */}
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col gap-1.5 overflow-hidden">
+          {isOffline && (
+            <div className="flex shrink-0 items-center justify-center gap-2 rounded-2xl bg-warn/15 px-3 py-1.5 text-xs font-medium text-ink">
+              <WifiOff size={14} className="shrink-0 text-warn" />
+              <span>{t("pwa.offline")}</span>
+            </div>
+          )}
+          <div className="flex min-h-0 min-w-0 flex-1 gap-1.5 overflow-hidden">
+            <Outlet />
+          </div>
+        </main>
+
+        {/* ===== Phones and portrait tablets: bottom tab bar ===== */}
+        {!isDesktop && !inFullScreenChat && (
+          <nav
+            aria-label="Main navigation"
+            className="safe-bottom shrink-0 border-t border-line bg-surface/95 backdrop-blur"
+          >
+            <div className="flex h-16 items-stretch justify-around px-1">
+              {NAV_ITEMS.map(({ labelKey, path, icon: Icon }) => {
+                const selected = activePath === path;
+                return (
+                  <button
+                    key={path}
+                    onClick={() => navigate(path)}
                     className={cn(
-                      "grid h-7 w-12 place-items-center rounded-full transition",
-                      selected && "bg-accent/12",
+                      "flex min-w-0 flex-1 flex-col items-center justify-center gap-1 text-[10.5px] font-semibold transition",
+                      selected ? "text-accent" : "text-muted",
                     )}
                   >
-                    <Indicator count={badgeFor(path)}>
-                      <Icon size={22} />
-                    </Indicator>
-                  </span>
-                  {t(labelKey)}
-                </button>
-              );
-            })}
-            <button
-              onClick={(e) => setNotificationAnchor(e.currentTarget)}
-              className="flex min-w-0 flex-1 flex-col items-center justify-center gap-1 text-[10.5px] font-semibold text-muted"
-            >
-              <span className="grid h-7 w-12 place-items-center">
-                <Indicator count={unreadNotifications}>
-                  <Bell size={22} />
-                </Indicator>
-              </span>
-              {t("nav.alerts")}
-            </button>
-            <button
-              onClick={(e) => setMenuAnchor(e.currentTarget)}
-              className={cn(
-                "flex min-w-0 flex-1 flex-col items-center justify-center gap-1 text-[10.5px] font-semibold",
-                activePath === "/profile" ? "text-accent" : "text-muted",
-              )}
-            >
-              <span className="grid h-7 w-12 place-items-center">
-                <Avatar src={user?.avatar} name={user?.username} size={26} />
-              </span>
-              {t("nav.me")}
-            </button>
-          </div>
-        </nav>
-      )}
+                    <span
+                      className={cn(
+                        "grid h-7 w-12 place-items-center rounded-full transition",
+                        selected && "bg-accent/12",
+                      )}
+                    >
+                      <Indicator count={badgeFor(path)}>
+                        <Icon size={22} />
+                      </Indicator>
+                    </span>
+                    {t(labelKey)}
+                  </button>
+                );
+              })}
+              <button
+                onClick={(e) => setNotificationAnchor(e.currentTarget)}
+                className="flex min-w-0 flex-1 flex-col items-center justify-center gap-1 text-[10.5px] font-semibold text-muted"
+              >
+                <span className="grid h-7 w-12 place-items-center">
+                  <Indicator count={unreadNotifications}>
+                    <Bell size={22} />
+                  </Indicator>
+                </span>
+                {t("nav.alerts")}
+              </button>
+              <button
+                onClick={(e) => setMenuAnchor(e.currentTarget)}
+                className={cn(
+                  "flex min-w-0 flex-1 flex-col items-center justify-center gap-1 text-[10.5px] font-semibold",
+                  activePath === "/profile" ? "text-accent" : "text-muted",
+                )}
+              >
+                <span className="grid h-7 w-12 place-items-center">
+                  <Avatar src={user?.avatar} name={user?.username} size={26} />
+                </span>
+                {t("nav.me")}
+              </button>
+            </div>
+          </nav>
+        )}
 
-      {accountMenu}
-      <QuickSwitcher />
+        {accountMenu}
+        <QuickSwitcher />
 
-      <NotificationList
-        open={Boolean(notificationAnchor)}
-        anchorEl={notificationAnchor}
-        onClose={() => setNotificationAnchor(null)}
-        placement={isDesktop ? "right-start" : "top-end"}
-      />
-    </div>
+        <NotificationList
+          open={Boolean(notificationAnchor)}
+          anchorEl={notificationAnchor}
+          onClose={() => setNotificationAnchor(null)}
+          placement={isDesktop ? "right-start" : "top-end"}
+        />
+      </div>
     </div>
   );
 };
