@@ -162,7 +162,10 @@ test("a long chat only renders its newest messages until you scroll up", async (
   await expect.poll(() => shown.count()).toBeLessThanOrEqual(60);
   // Scrolling to the top brings the older ones in.
   await shown.first().evaluate((el) => {
-    el.closest(".overflow-y-auto").scrollTop = 0;
+    const box = el.closest(".overflow-y-auto");
+    box.scrollTop = 10;
+    box.scrollTop = 0;
+    box.dispatchEvent(new Event("scroll", { bubbles: true }));
   });
   await expect.poll(() => shown.count()).toBeGreaterThan(60);
   await page.context().close();
