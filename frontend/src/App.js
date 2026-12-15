@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useEffect, useState } from "react";
+import { MotionConfig } from "framer-motion";
 import {
   BrowserRouter as Router,
   Routes,
@@ -152,7 +153,7 @@ function App() {
   }
 
   return (
-    <>
+    <MotionConfig reducedMotion="user">
       <Router>
         <Routes>
           <Route
@@ -226,7 +227,7 @@ function App() {
         theme={themeMode === "dark" ? "dark" : "light"}
         transition={Bounce}
       />
-    </>
+    </MotionConfig>
   );
 }
 

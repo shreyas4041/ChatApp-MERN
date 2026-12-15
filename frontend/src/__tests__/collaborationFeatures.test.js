@@ -23,6 +23,7 @@ const mount = (element) => {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
+  // eslint-disable-next-line testing-library/no-unnecessary-act
   act(() => root.render(element));
   return {
     container,

@@ -74,31 +74,36 @@ const SharedFiles = ({ conversationId }) => {
     dispatch(fetchSharedMedia(conversationId));
   }, [dispatch, conversationId, lastMessageId]);
 
+  const nonEmpty = SECTIONS.filter(({ key }) => (media?.[key]?.count || 0) > 0);
+
   return (
     <div>
       <h3 className="mb-2 text-sm font-semibold text-ink">Files &amp; Media</h3>
-      {SECTIONS.map(({ key, icon: Icon, color, one, many }) => {
-        const group = media?.[key] || { count: 0, items: [] };
-        const expanded = open === key && group.count > 0;
-        return (
-          <div key={key}>
-            <button
-              type="button"
-              onClick={() => setOpen(expanded ? null : key)}
-              disabled={group.count === 0}
-              aria-expanded={expanded}
-              className="flex w-full items-center gap-3 rounded-xl py-2 text-left text-[13px] text-ink transition hover:text-accent disabled:text-faint disabled:hover:text-faint"
-            >
-              <Icon size={17} strokeWidth={1.9} className={group.count > 0 ? color : "opacity-60"} />
-              <span className="flex-1">
-                {group.count.toLocaleString()} {group.count === 1 ? one : many}
-              </span>
-              {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-            </button>
-            {expanded && <ItemList sectionKey={key} items={group.items} />}
-          </div>
-        );
-      })}
+      {nonEmpty.length === 0 ? (
+        <p className="py-2 text-xs text-muted">No shared files yet.</p>
+      ) : (
+        nonEmpty.map(({ key, icon: Icon, color, one, many }) => {
+          const group = media[key];
+          const expanded = open === key;
+          return (
+            <div key={key}>
+              <button
+                type="button"
+                onClick={() => setOpen(expanded ? null : key)}
+                aria-expanded={expanded}
+                className="flex w-full items-center gap-3 rounded-xl py-2 text-left text-[13px] text-ink transition hover:text-accent"
+              >
+                <Icon size={17} strokeWidth={1.9} className={color} />
+                <span className="flex-1">
+                  {group.count.toLocaleString()} {group.count === 1 ? one : many}
+                </span>
+                {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+              </button>
+              {expanded && <ItemList sectionKey={key} items={group.items} />}
+            </div>
+          );
+        })
+      )}
     </div>
   );
 };

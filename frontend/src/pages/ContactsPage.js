@@ -62,8 +62,7 @@ const fullName = (person) => `${person?.firstName || ""} ${person?.lastName || "
 
 const ago = (date) => (date ? formatDistanceToNowStrict(new Date(date), { addSuffix: true }) : "");
 
-const statusLine = (person) =>
-  [person?.status?.emoji, person?.status?.text].filter(Boolean).join(" ");
+const statusLine = (person) => person?.status?.text || "";
 
 // "2 mutual friends: asha, ravi"
 const mutualLine = ({ mutualCount, mutualFriends }) => {

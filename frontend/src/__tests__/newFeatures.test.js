@@ -15,8 +15,9 @@ import * as types from "../redux/types";
 import notificationReducer from "../redux/reducers/notificationReducer";
 import { readableContent } from "../utils/notifications";
 
-const render = (element) => {
+const mount = (element) => {
   const container = document.createElement("div");
+  // eslint-disable-next-line testing-library/no-unnecessary-act
   act(() => createRoot(container).render(element));
   return container;
 };
@@ -52,20 +53,20 @@ describe("slash commands", () => {
 
 describe("message text", () => {
   test("formats bold, code and mentions without ever creating HTML", () => {
-    const container = render(
+    const view = mount(
       <p>{renderRichText("**bold** `a*b` @asha <img src=x onerror=alert(1)> https://example.com")}</p>,
     );
-    expect(container.querySelector("strong").textContent).toBe("bold");
-    expect(container.querySelector("code").textContent).toBe("a*b");
-    expect(container.querySelector("span").textContent).toBe("@asha");
-    expect(container.querySelector("img")).toBeNull();
-    expect(container.querySelector("a").getAttribute("rel")).toContain("noopener");
+    expect(view.querySelector("strong").textContent).toBe("bold");
+    expect(view.querySelector("code").textContent).toBe("a*b");
+    expect(view.querySelector("span").textContent).toBe("@asha");
+    expect(view.querySelector("img")).toBeNull();
+    expect(view.querySelector("a").getAttribute("rel")).toContain("noopener");
   });
 
   test("leaves snake_case alone", () => {
-    const container = render(<p>{renderRichText("my_file_name 2*3*4")}</p>);
-    expect(container.querySelector("em")).toBeNull();
-    expect(container.textContent).toBe("my_file_name 2*3*4");
+    const view = mount(<p>{renderRichText("my_file_name 2*3*4")}</p>);
+    expect(view.querySelector("em")).toBeNull();
+    expect(view.textContent).toBe("my_file_name 2*3*4");
   });
 });
 

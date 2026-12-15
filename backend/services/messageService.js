@@ -88,15 +88,15 @@ const resolveMentions = async (conversation, content) => {
 
 const snippetForMessage = (populated) => {
   const media = {
-    image: "📷 Photo",
-    video: "🎬 Video",
-    audio: /^voice-message/.test(populated.fileName || "") ? "🎤 Voice message" : "🎵 Audio",
-    file: `📎 ${populated.fileName || "File"}`,
-    gif: "🎞️ GIF",
-    sticker: "✨ Sticker",
-    poll: `📊 Poll: ${populated.poll?.question || ""}`,
-    location: `📍 ${populated.location?.label || "Shared location"}`,
-    contact: `👤 Contact: ${populated.sharedContact?.username || "User"}`,
+    image: "Photo",
+    video: "Video",
+    audio: /^voice-message/.test(populated.fileName || "") ? "Voice message" : "Audio",
+    file: populated.fileName || "File",
+    gif: "GIF",
+    sticker: "Sticker",
+    poll: `Poll: ${populated.poll?.question || ""}`,
+    location: populated.location?.label || "Shared location",
+    contact: `Contact: ${populated.sharedContact?.username || "User"}`,
   };
   let snippet = media[populated.type] || populated.content || "Sent a message";
   if (snippet.length > 60) snippet = `${snippet.substring(0, 57)}...`;

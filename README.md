@@ -23,7 +23,21 @@ A full-stack real-time messaging, workspace collaboration, and WebRTC audio/vide
 | **Recordings Vault** | Local `.webm` call & meeting recordings saved in `backend/uploads/recordings` with playback, download, email link sharing, and editable **Recording Transcripts** | `/calls?tab=recordings` |
 | **Stories, Safety & Admin** | 24-hour friend stories, privacy & Do-Not-Disturb hours, blocking/reporting, active sessions, account data export/deletion, and Admin moderation console | `/people`, `/settings`, `/admin` |
 
-> **Tip for adding screenshots:** Drop PNG/JPG captures into `docs/screenshots/` (for example `chat-workspace.png`, `channel-notes-tasks.png`, `meetings-calendar.png`, `calls-vault.png`) and link them here with `![Chat Workspace](./docs/screenshots/chat-workspace.png)`.
+---
+
+## Screenshots
+
+| Landing Page | Login & Animated Preview |
+| :---: | :---: |
+| ![Vynora Landing](./docs/screenshots/home-landing.png) | ![Vynora Login](./docs/screenshots/auth-login.png) |
+
+| Chat Workspace (Dot Grid & Shared Notes) | Meetings & Scheduling |
+| :---: | :---: |
+| ![Chat Workspace](./docs/screenshots/chat-workspace.png) | ![Meetings](./docs/screenshots/meetings-page.png) |
+
+| Calls & Recordings | Settings & Status Presets |
+| :---: | :---: |
+| ![Calls](./docs/screenshots/calls-page.png) | ![Settings](./docs/screenshots/settings-themes.png) |
 
 ---
 

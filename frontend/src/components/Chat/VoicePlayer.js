@@ -111,13 +111,13 @@ const VoicePlayer = ({
         onClick={toggle}
         aria-label={playing ? "Pause voice message" : "Play voice message"}
         className={cn(
-          "grid h-9 w-9 shrink-0 place-items-center rounded-full transition active:scale-95",
+          "grid h-8 w-8 shrink-0 place-items-center rounded-full transition active:scale-95",
           own ? "bg-white text-accent" : "bg-accent text-on-accent",
         )}
       >
-        {playing ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" className="ml-0.5" />}
+        {playing ? <Pause size={14} fill="currentColor" /> : <Play size={14} fill="currentColor" className="ml-0.5" />}
       </button>
-      <div className="flex h-7 flex-1 cursor-pointer items-center gap-[2px]" onClick={seek} aria-hidden="true">
+      <div className="flex h-6 flex-1 cursor-pointer items-center gap-[2px]" onClick={seek} aria-hidden="true">
         {bars.map((height, i) => (
           <span
             key={i}
@@ -150,7 +150,7 @@ const VoicePlayer = ({
       </button>
       </div>
       {messageId && (
-        <div className="mt-1.5">
+        <div className="mt-1">
           <button
             type="button"
             onClick={() => {

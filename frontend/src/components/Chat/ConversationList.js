@@ -1,29 +1,42 @@
 import React, { useMemo, useState } from "react";
+import { motion } from "framer-motion";
+import { SPRING_SNAPPY } from "../../utils/motion";
 import { useDispatch, useSelector } from "react-redux";
 import {
   Archive,
   ArchiveRestore,
   AtSign,
+  BarChart2,
   Bell,
   BellOff,
   Bookmark,
   ChevronDown,
   ChevronRight,
   Compass,
+  Film,
   Folder,
   FolderPlus,
   Hash,
+  Headphones,
+  Image as ImageIcon,
   Lock,
+  MapPin,
   MessageSquare,
+  Mic,
   MoreVertical,
+  Music,
+  Paperclip,
   Pencil,
   Pin,
   PinOff,
   Plus,
   Search,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
+  User as UserIcon,
   Users,
+  Video,
 } from "lucide-react";
 import { Avatar, Button, Chip, CountBadge, IconButton, Input, Menu, MenuDivider, MenuItem, Modal, Skeleton, cn } from "../ui";
 import {
@@ -62,7 +75,7 @@ const DEFAULT_FOLDERS = [
 const SECTIONS = [
   { key: "starred", labelKey: "side.starred", match: (c) => c.isPinned },
   { key: "channels", labelKey: "side.channels", match: (c) => !c.isPinned && c.isChannel },
-  { key: "direct", labelKey: "side.direct", match: (c) => !c.isPinned && !c.isChannel },
+  { key: "direct", labelKey: "side.direct", match: (c) => !c.isPinned && !c.isChannel && !c.isSaved },
 ];
 
 const SectionHeader = ({ label, collapsed, unread, onToggle, actions }) => (
@@ -195,11 +208,11 @@ const ConversationList = ({
     const shown =
       view === "unread"
         ? here.filter(
-            (c) =>
-              unreadCounts[c._id] > 0 ||
-              c.markedUnreadFrom ||
-              (c._id === openedUnreadId && c._id === activeConversationId),
-          )
+          (c) =>
+            unreadCounts[c._id] > 0 ||
+            c.markedUnreadFrom ||
+            (c._id === openedUnreadId && c._id === activeConversationId),
+        )
         : here;
     const term = searchTerm.trim().toLowerCase();
     if (!term) return shown;
@@ -237,26 +250,39 @@ const ConversationList = ({
     const who = last.botName
       ? `${last.botName}: `
       : mine
-      ? conversation.isSaved
-        ? ""
-        : `${t("side.you")} `
-      : conversation.isGroupChat && last.sender?.username
-        ? `${last.sender.username}: `
-        : "";
-    const body =
-      last.type && last.type !== "text" && last.type !== "html"
-        ? {
-            image: t("side.photo"),
-            video: t("side.video"),
-            audio: t(/^voice-message/.test(last.fileName || "") ? "side.voice" : "side.audio"),
-            gif: "🎞️ GIF",
-            sticker: "✨ Sticker",
-            poll: `📊 ${last.poll?.question || "Poll"}`,
-            location: `📍 ${last.location?.label || "Location"}`,
-            contact: `👤 ${last.sharedContact?.username || "Contact"}`,
-          }[last.type] || t("side.file")
-        : last.content || t("side.attachment");
-    return { isDraft: false, text: who + body };
+        ? conversation.isSaved
+          ? ""
+          : `${t("side.you")} `
+        : conversation.isGroupChat && last.sender?.username
+          ? `${last.sender.username}: `
+          : "";
+    const isMedia = last.type && last.type !== "text" && last.type !== "html";
+    const isVoice = /^voice-message/.test(last.fileName || "");
+    const Icon = isMedia
+      ? {
+          image: ImageIcon,
+          video: Video,
+          audio: isVoice ? Mic : Music,
+          gif: Film,
+          sticker: Sparkles,
+          poll: BarChart2,
+          location: MapPin,
+          contact: UserIcon,
+        }[last.type] || Paperclip
+      : null;
+    const body = isMedia
+      ? {
+          image: t("side.photo"),
+          video: t("side.video"),
+          audio: t(isVoice ? "side.voice" : "side.audio"),
+          gif: "GIF",
+          sticker: "Sticker",
+          poll: last.poll?.question || "Poll",
+          location: last.location?.label || "Location",
+          contact: last.sharedContact?.username || "Contact",
+        }[last.type] || t("side.file")
+      : last.content || t("side.attachment");
+    return { isDraft: false, who, icon: Icon, text: body };
   };
 
   return (
@@ -276,11 +302,19 @@ const ConversationList = ({
                   type="button"
                   onClick={() => setContextFilter(key)}
                   className={cn(
-                    "rounded-md px-2 py-0.5 font-medium transition",
-                    contextFilter === key ? "bg-surface text-ink shadow-sm" : "text-muted hover:text-ink",
+                    "relative rounded-md px-2 py-0.5 font-medium transition-colors",
+                    contextFilter === key ? "text-ink" : "text-muted hover:text-ink",
                   )}
                 >
-                  {label}
+                  {contextFilter === key && (
+                    <motion.span
+                      layoutId="context-filter-pill"
+                      transition={SPRING_SNAPPY}
+                      className="absolute inset-0 rounded-md bg-surface shadow-sm"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span className="relative z-10">{label}</span>
                 </button>
               ))}
             </div>
@@ -333,23 +367,23 @@ const ConversationList = ({
       <button
         type="button"
         onClick={() => navigate("/activity")}
-        className="mx-2 mb-1 flex items-center gap-2.5 rounded-2xl px-2.5 py-2 text-left text-sm font-semibold text-ink hover:bg-elevated/60"
+        className="mx-2 mb-0.5 flex items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-[13px] font-semibold text-ink hover:bg-elevated/60"
       >
-        <AtSign size={17} className="text-accent" /> {t("side.mentions")}
+        <AtSign size={15} className="text-accent" /> {t("side.mentions")}
       </button>
       <button
         type="button"
         onClick={() => dispatch(openSavedMessages())}
-        className="mx-2 mb-1 flex items-center gap-2.5 rounded-2xl px-2.5 py-2 text-left text-sm font-semibold text-ink hover:bg-elevated/60"
+        className="mx-2 mb-0.5 flex items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-[13px] font-semibold text-ink hover:bg-elevated/60"
       >
-        <Bookmark size={17} className="text-accent" /> {t("saved.open")}
+        <Bookmark size={15} className="text-accent" /> {t("saved.open")}
       </button>
       <button
         type="button"
         onClick={() => setDialog("drafts")}
-        className="mx-2 mb-1 flex items-center gap-2.5 rounded-2xl px-2.5 py-2 text-left text-sm font-semibold text-ink hover:bg-elevated/60"
+        className="mx-2 mb-0.5 flex items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-[13px] font-semibold text-ink hover:bg-elevated/60"
       >
-        <Pencil size={17} className="text-accent" />
+        <Pencil size={15} className="text-accent" />
         <span className="flex-1">{t("side.drafts")}</span>
         {draftCount > 0 && <span className="text-xs text-muted">{draftCount}</span>}
       </button>
@@ -366,8 +400,8 @@ const ConversationList = ({
               : view === "unread"
                 ? t("side.caughtUp")
                 : activeFilter === "archived"
-                ? t("side.noArchived")
-                : t("side.noInFolder")}
+                  ? t("side.noArchived")
+                  : t("side.noInFolder")}
           </p>
         ) : (
           <>
@@ -405,89 +439,100 @@ const ConversationList = ({
                     }
                   />
                   {!hidden && rows.map((conversation) => {
-              const { name, avatar, presence } = display(conversation);
-              const unread = unreadCounts[conversation._id] || 0;
-              const isActive = conversation._id === activeConversationId;
-              const last = conversation.lastMessage;
-              const preview = previewText(conversation);
+                    const { name, avatar, presence } = display(conversation);
+                    const unread = unreadCounts[conversation._id] || 0;
+                    const isActive = conversation._id === activeConversationId;
+                    const last = conversation.lastMessage;
+                    const preview = previewText(conversation);
 
-              return (
-                <div
-                  key={conversation._id}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => select(conversation)}
-                  onKeyDown={(e) => e.key === "Enter" && select(conversation)}
-                  className={cn(
-                    "group mb-0.5 flex cursor-pointer items-center gap-3 rounded-2xl px-2.5 py-2.5 transition",
-                    isActive ? "bg-elevated" : "hover:bg-elevated/60",
-                  )}
-                >
-                  {conversation.isSaved ? (
-                    <span className="grid h-[46px] w-[46px] shrink-0 place-items-center rounded-full bg-accent text-on-accent">
-                      <Bookmark size={20} />
-                    </span>
-                  ) : conversation.isChannel ? (
-                    <span className="grid h-[46px] w-[46px] shrink-0 place-items-center rounded-[28%] bg-elevated text-muted ring-1 ring-line">
-                      {conversation.visibility === "private" ? <Lock size={19} /> : <Hash size={21} />}
-                    </span>
-                  ) : conversation.isGroupChat ? (
-                    <Avatar src={avatar} name={name} size={46} icon={<Users size={21} />} />
-                  ) : (
-                    <Avatar src={avatar} name={name} size={46} presence={presence} />
-                  )}
-
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <p className="flex-1 truncate text-sm font-semibold text-ink">{name}</p>
-                      {conversation.isMuted && (
-                        <BellOff size={12} className="shrink-0 text-faint" title={t("chat.mutedTitle")} />
-                      )}
-                      {last && (
-                        <span className="shrink-0 text-[11px] text-faint">
-                          {formatListTime(last.timestamp || last.createdAt)}
-                        </span>
-                      )}
-                    </div>
-                    <div className="mt-0.5 flex items-center gap-2">
-                      <p className={cn("flex-1 truncate text-xs", unread ? "font-medium text-accent" : "text-muted")}>
-                        {preview.isDraft ? (
-                          <>
-                            <span className="font-semibold text-orange">{t("side.draft")} </span>
-                            {preview.text}
-                          </>
-                        ) : (
-                          preview.text
+                    return (
+                      <div
+                        key={conversation._id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => select(conversation)}
+                        onKeyDown={(e) => e.key === "Enter" && select(conversation)}
+                        className={cn(
+                          "group relative mb-0.5 flex cursor-pointer items-center gap-2.5 rounded-xl px-2 py-1.5 transition",
+                          isActive
+                            ? "bg-elevated before:absolute before:bottom-2 before:left-1 before:top-2 before:w-[3px] before:rounded-full before:bg-accent"
+                            : "hover:bg-elevated/60",
                         )}
-                      </p>
-                      {huddles[conversation._id]?.participantCount > 0 && (
-                        <span className="shrink-0 text-[11px] font-semibold text-success">🎧 {huddles[conversation._id].participantCount}</span>
-                      )}
-                      {unread === 0 && conversation.markedUnreadFrom && !isActive && (
-                        <span aria-label={t("side.markedUnread")} className="h-2.5 w-2.5 shrink-0 rounded-full bg-orange" />
-                      )}
-                      {unread > 0 && !isActive && (
-                        <CountBadge count={unread} tone={conversation.isMuted ? "accent" : "orange"} />
-                      )}
-                      {conversation.isPinned && (
-                        <Pin size={13} className="shrink-0 rotate-45 fill-accent text-accent" />
-                      )}
-                    </div>
-                  </div>
+                      >
+                        {conversation.isSaved ? (
+                          <span className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-full bg-accent text-on-accent">
+                            <Bookmark size={16} />
+                          </span>
+                        ) : conversation.isChannel ? (
+                          <span className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-[28%] bg-elevated text-muted ring-1 ring-line">
+                            {conversation.visibility === "private" ? <Lock size={15} /> : <Hash size={16} />}
+                          </span>
+                        ) : conversation.isGroupChat ? (
+                          <Avatar src={avatar} name={name} size={34} icon={<Users size={16} />} />
+                        ) : (
+                          <Avatar src={avatar} name={name} size={34} presence={presence} />
+                        )}
 
-                  <IconButton
-                    size="sm"
-                    label={t("side.options")}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setMenu({ anchor: e.currentTarget, id: conversation._id });
-                    }}
-                    className="!w-6 md:hidden md:group-hover:inline-flex md:focus-visible:inline-flex"
-                  >
-                    <MoreVertical size={16} />
-                  </IconButton>
-                </div>
-              );
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <p className="flex-1 truncate text-sm font-semibold text-ink">{name}</p>
+                            {conversation.isMuted && (
+                              <BellOff size={12} className="shrink-0 text-faint" title={t("chat.mutedTitle")} />
+                            )}
+                            {last && (
+                              <span className="shrink-0 text-[11px] text-faint">
+                                {formatListTime(last.timestamp || last.createdAt)}
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-0.5 flex items-center gap-2">
+                            <p className={cn("flex-1 truncate text-xs", unread ? "font-medium text-accent" : "text-muted")}>
+                              {preview.isDraft ? (
+                                <>
+                                  <span className="font-semibold text-orange">{t("side.draft")} </span>
+                                  {preview.text}
+                                </>
+                              ) : (
+                                <>
+                                  {preview.who}
+                                  {preview.icon && (
+                                    <preview.icon size={12} className="mr-1 inline shrink-0 align-[-2px] opacity-80" />
+                                  )}
+                                  {preview.text}
+                                </>
+                              )}
+                            </p>
+                            {huddles[conversation._id]?.participantCount > 0 && (
+                              <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-success">
+                                <Headphones size={12} />
+                                {huddles[conversation._id].participantCount}
+                              </span>
+                            )}
+                            {unread === 0 && conversation.markedUnreadFrom && !isActive && (
+                              <span aria-label={t("side.markedUnread")} className="h-2.5 w-2.5 shrink-0 rounded-full bg-orange" />
+                            )}
+                            {unread > 0 && !isActive && (
+                              <CountBadge count={unread} tone={conversation.isMuted ? "accent" : "orange"} />
+                            )}
+                            {conversation.isPinned && (
+                              <Pin size={13} className="shrink-0 rotate-45 fill-accent text-accent" />
+                            )}
+                          </div>
+                        </div>
+
+                        <IconButton
+                          size="sm"
+                          label={t("side.options")}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setMenu({ anchor: e.currentTarget, id: conversation._id });
+                          }}
+                          className="!w-6 md:hidden md:group-hover:inline-flex md:focus-visible:inline-flex"
+                        >
+                          <MoreVertical size={16} />
+                        </IconButton>
+                      </div>
+                    );
                   })}
                 </div>
               );
@@ -645,17 +690,17 @@ const ConversationList = ({
               deleteTarget?.admin?._id === currentUserId ||
               deleteTarget?.admin === currentUserId ||
               (deleteTarget?.adminIds || []).includes(currentUserId)) && (
-              <Button
-                variant="danger"
-                onClick={() => {
-                  const targetId = deleteTarget._id;
-                  setDeleteTarget(null);
-                  dispatch(deleteConversation(targetId, "everyone"));
-                }}
-              >
-                {t("chat.deleteForEveryone")}
-              </Button>
-            )}
+                <Button
+                  variant="danger"
+                  onClick={() => {
+                    const targetId = deleteTarget._id;
+                    setDeleteTarget(null);
+                    dispatch(deleteConversation(targetId, "everyone"));
+                  }}
+                >
+                  {t("chat.deleteForEveryone")}
+                </Button>
+              )}
           </>
         }
       >

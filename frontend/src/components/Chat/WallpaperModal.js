@@ -7,9 +7,14 @@ import { Button, Modal, cn } from "../ui";
 
 export const WALLPAPERS = ["default", "dots", "grid", "lines", "dawn", "ocean", "forest", "dusk"];
 
+const WALLPAPER_LABELS = {
+  default: "None",
+  dots: "Dot Grid",
+};
+
 const WallpaperModal = ({ open, onClose, conversation }) => {
   const dispatch = useDispatch();
-  const mine = useSelector((state) => state.auth.user?.chatWallpaper) || "default";
+  const mine = useSelector((state) => state.auth.user?.chatWallpaper) || "dots";
   const current = conversation.wallpaper || mine;
 
   return (
@@ -29,7 +34,7 @@ const WallpaperModal = ({ open, onClose, conversation }) => {
             )}
           >
             {current === name && <Check size={18} className="absolute right-1 top-1 text-accent" />}
-            {name}
+            {WALLPAPER_LABELS[name] || name}
           </button>
         ))}
       </div>

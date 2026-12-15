@@ -83,7 +83,7 @@ const chatStrings = {
   "chat.yesterday": ["Yesterday", "कल", "ગઈકાલે"],
   "chat.newMessages": ["New messages", "नए संदेश", "નવા સંદેશા"],
   "chat.loadOlder": ["Load older messages", "पुराने संदेश लोड करें", "જૂના સંદેશા લોડ કરો"],
-  "chat.empty": ["No messages yet. Say hello 👋", "अभी कोई संदेश नहीं। नमस्ते कहें 👋", "હજુ કોઈ સંદેશ નથી. નમસ્તે કહો 👋"],
+  "chat.empty": ["No messages yet. Say hello", "अभी कोई संदेश नहीं। नमस्ते कहें", "હજુ કોઈ સંદેશ નથી. નમસ્તે કહો"],
   "chat.jumpLatest": ["Jump to latest message", "नवीनतम संदेश पर जाएं", "નવા સંદેશ પર જાઓ"],
   "chat.newCount": ["{count} new", "{count} नए", "{count} નવા"],
 

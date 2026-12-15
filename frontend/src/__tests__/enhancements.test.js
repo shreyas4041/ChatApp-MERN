@@ -138,6 +138,7 @@ describe("anonymous poll", () => {
         ],
       },
     };
+    // eslint-disable-next-line testing-library/no-unnecessary-act
     await act(async () => {
       root.render(
         <Provider store={store}>

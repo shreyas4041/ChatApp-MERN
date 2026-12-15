@@ -76,7 +76,7 @@ const LinkPreviewCard = ({ preview, isOwnMessage }) => {
       rel="noopener noreferrer nofollow"
       className={cn(
         "mt-2 flex overflow-hidden rounded-xl border text-left transition hover:opacity-90",
-        isOwnMessage ? "border-white/20 bg-black/15" : "border-line bg-surface",
+        isOwnMessage ? "border-line bg-surface/80" : "border-line bg-surface",
       )}
     >
       {preview.image && (
@@ -154,7 +154,7 @@ const MessageItem = ({
       .then(({ data }) => {
         if (!cancelled && data?.url) setLazyPreview(data);
       })
-      .catch(() => {});
+      .catch(() => { });
     return () => {
       cancelled = true;
     };
@@ -211,7 +211,7 @@ const MessageItem = ({
         e.stopPropagation();
         handleDownload();
       }}
-      className="absolute bottom-2 right-2"
+      className="absolute bottom-2 right-2 opacity-0 transition-opacity group-hover/img:opacity-100 focus-visible:opacity-100"
     >
       <Download size={15} />
     </IconButton>
@@ -229,13 +229,13 @@ const MessageItem = ({
             onClick={() => setPreviewOpen(true)}
             onKeyDown={(e) => e.key === "Enter" && setPreviewOpen(true)}
             aria-label={`Preview ${message.fileName || "image"}`}
-            className="relative block max-w-[min(320px,70vw)] cursor-zoom-in overflow-hidden rounded-xl"
+            className="group/img relative block max-w-[min(320px,70vw)] cursor-zoom-in overflow-hidden rounded-xl"
           >
             <img
               src={fileUrl}
               alt={message.fileName || t("msg.attachment")}
               loading="lazy"
-              className="block max-h-80 w-full object-cover"
+              className="block max-h-80 w-full object-cover transition-transform duration-200 group-hover/img:scale-[1.015]"
             />
             {message.type === "gif" && (
               <span className="absolute left-2 top-2 rounded bg-black/60 px-1.5 py-0.5 text-[10px] font-bold text-white">
@@ -277,7 +277,7 @@ const MessageItem = ({
             rel="noopener noreferrer"
             className={cn(
               "flex w-[min(280px,68vw)] items-center gap-3 rounded-xl p-3 transition hover:opacity-90",
-              isOwnMessage ? "bg-on-accent/15" : "bg-surface",
+              isOwnMessage ? "bg-surface/75" : "bg-surface",
             )}
           >
             <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-danger/15 text-danger">
@@ -301,7 +301,7 @@ const MessageItem = ({
           <div
             className={cn(
               "flex w-[min(270px,68vw)] items-center gap-3 rounded-xl p-3",
-              isOwnMessage ? "bg-on-accent/15" : "bg-surface",
+              isOwnMessage ? "bg-surface/75" : "bg-surface",
             )}
           >
             <Avatar src={c.avatar} name={fullName} size={40} />
@@ -340,7 +340,7 @@ const MessageItem = ({
           <VoicePlayer
             src={fileUrl}
             seed={message._id}
-            own={isOwnMessage}
+            own={false}
             messageId={message._id}
             transcript={message.transcript}
             onSaveTranscript={(text) => dispatch(saveMessageTranscript(message._id, text))}
@@ -354,15 +354,10 @@ const MessageItem = ({
           <div
             className={cn(
               "flex w-[min(300px,68vw)] items-center gap-3 rounded-xl p-2.5",
-              isOwnMessage ? "bg-on-accent/10" : "bg-canvas",
+              isOwnMessage ? "bg-surface/75" : "bg-canvas",
             )}
           >
-            <span
-              className={cn(
-                "grid h-10 w-10 shrink-0 place-items-center rounded-lg",
-                isOwnMessage ? "bg-on-accent/15" : "bg-accent/10 text-accent",
-              )}
-            >
+            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-accent/15 text-accent">
               <FileText size={20} />
             </span>
             <div className="min-w-0 flex-1">
@@ -393,7 +388,7 @@ const MessageItem = ({
       default:
         return (
           <div>
-            <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">
+            <p className="whitespace-pre-wrap break-words text-[14px] leading-snug">
               {renderRichText(message.content || "", {
                 currentUsername: currentUser?.username,
                 isOwn: isOwnMessage,
@@ -402,12 +397,7 @@ const MessageItem = ({
             </p>
             {lazyPreview && <LinkPreviewCard preview={lazyPreview} isOwnMessage={isOwnMessage} />}
             {translated && (
-              <div
-                className={cn(
-                  "mt-2 rounded-xl border px-2.5 py-2 text-xs",
-                  isOwnMessage ? "border-white/20 bg-black/20 text-white" : "border-line bg-surface text-ink",
-                )}
-              >
+              <div className="mt-2 rounded-xl border border-line bg-surface px-2.5 py-2 text-xs text-ink">
                 <div className="mb-1 flex items-center justify-between gap-2">
                   <select
                     aria-label={t("msg.translationLanguage")}
@@ -476,10 +466,10 @@ const MessageItem = ({
         onClickCapture={
           selecting
             ? (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                onToggleSelect?.(message);
-              }
+              e.preventDefault();
+              e.stopPropagation();
+              onToggleSelect?.(message);
+            }
             : undefined
         }
       >
@@ -508,12 +498,22 @@ const MessageItem = ({
 
         <div
           className={cn(
-            "relative min-w-[96px] max-w-[84%] rounded-[18px] px-3.5 py-2.5 sm:max-w-[72%] md:max-w-[64%]",
+            "relative min-w-[84px] max-w-[84%] rounded-2xl sm:max-w-[72%] md:max-w-[64%]",
             message.type === "sticker"
               ? "bg-transparent p-0"
-              : isOwnMessage
-                ? "rounded-br-[6px] bg-accent text-on-accent"
-                : "rounded-bl-[6px] bg-elevated text-ink",
+              : message.type === "image" || message.type === "gif"
+                ? cn(
+                    "p-1.5",
+                    isOwnMessage
+                      ? "rounded-br-[6px] bg-accent/15 text-ink ring-1 ring-accent/25"
+                      : "rounded-bl-[6px] bg-elevated text-ink",
+                  )
+                : cn(
+                    "px-3 py-1.5",
+                    isOwnMessage
+                      ? "rounded-br-[6px] bg-accent/15 text-ink ring-1 ring-accent/25"
+                      : "rounded-bl-[6px] bg-elevated text-ink",
+                  ),
           )}
         >
           {!isOwnMessage && isGroup && !message.isForwarded && message.showAvatar !== false && (
@@ -539,7 +539,7 @@ const MessageItem = ({
               className={cn(
                 "mb-2 block w-full rounded-xl border-l-4 px-2.5 py-1.5 text-left text-xs transition",
                 isOwnMessage
-                  ? "border-white/70 bg-black/15 hover:bg-black/25"
+                  ? "border-accent bg-surface/60 hover:bg-surface"
                   : "border-accent bg-surface hover:bg-line/40",
               )}
             >
@@ -566,7 +566,7 @@ const MessageItem = ({
                   }
                   if (e.key === "Escape") setIsEditing(false);
                 }}
-                className="w-full resize-none rounded-lg bg-black/15 p-2 text-[15px] text-inherit outline-none"
+                className="w-full resize-none rounded-lg border border-line bg-surface/80 p-2 text-[15px] text-ink outline-none"
                 aria-label={t("msg.editMessage")}
               />
               <div className="flex justify-end gap-1">
@@ -584,7 +584,7 @@ const MessageItem = ({
 
           <div
             className={cn(
-              "mt-1.5 flex items-end justify-between gap-3",
+              "mt-0.5 flex items-end justify-between gap-2.5",
               message.type === "sticker" && "rounded-full bg-surface/90 px-2 py-1 text-ink shadow-sm",
             )}
           >
@@ -596,7 +596,7 @@ const MessageItem = ({
                   title={names.join(", ")}
                   className={cn(
                     "rounded-full px-1.5 py-1 text-xs font-medium leading-none transition",
-                    isOwnMessage ? "bg-white/20 hover:bg-white/30" : "bg-surface hover:bg-line",
+                    isOwnMessage ? "bg-surface/80 hover:bg-surface" : "bg-surface hover:bg-line",
                     emoji === myReaction && "ring-1 ring-current",
                   )}
                 >
@@ -608,7 +608,7 @@ const MessageItem = ({
               title={tickTitle}
               className={cn(
                 "flex shrink-0 items-center gap-1 text-[10.5px] leading-none",
-                isOwnMessage && message.type !== "sticker" ? "text-on-accent/70" : "text-faint",
+                isOwnMessage && message.type !== "sticker" ? "text-muted" : "text-faint",
               )}
             >
               {isStarred && <Star size={11} className="fill-warn text-warn" />}
@@ -616,18 +616,12 @@ const MessageItem = ({
               {message.expiresAt && <Timer size={11} title={t("msg.disappearing")} />}
               {message.isEdited && <span>{t("msg.edited")}</span>}
               {timeLabel}
-              {isOwnMessage && (isRead ? <CheckCheck size={14} /> : <Check size={14} />)}
+              {isOwnMessage &&
+                (isRead ? <CheckCheck size={14} className="text-accent" /> : <Check size={14} />)}
             </p>
           </div>
         </div>
 
-        {isOwnMessage && (
-          <div className="hidden w-10 shrink-0 sm:block">
-            {message.showAvatar !== false && (
-              <Avatar src={currentUser?.avatar} name={currentUser?.username} size={36} />
-            )}
-          </div>
-        )}
         {!isOwnMessage && optionsButton}
       </div>
 
@@ -637,7 +631,7 @@ const MessageItem = ({
           onClick={() => onOpenThread?.(message)}
           className={cn(
             "mb-2 flex items-center gap-2 rounded-full px-3 py-1 text-xs font-semibold text-accent hover:bg-accent/10",
-            isOwnMessage ? "ml-auto mr-0 sm:mr-12" : "ml-11 sm:ml-12",
+            isOwnMessage ? "ml-auto mr-0" : "ml-11 sm:ml-12",
           )}
         >
           <MessageSquareText size={14} />

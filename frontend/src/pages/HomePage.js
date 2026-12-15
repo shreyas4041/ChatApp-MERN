@@ -1,4 +1,6 @@
 import React from "react";
+import { motion } from "framer-motion";
+import { FADE_UP } from "../utils/motion";
 import { Link } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { Laptop, MessageCircle, Moon, Sun, Users, Video } from "lucide-react";
@@ -36,7 +38,7 @@ const HomePage = () => {
 
           <main className="flex flex-1 flex-col px-5 pb-8 sm:px-8 lg:px-14">
             <section className="grid flex-1 items-center gap-10 py-8 md:grid-cols-2 lg:gap-20">
-              <div>
+              <motion.div {...FADE_UP}>
                 <h1 className="text-4xl font-extrabold leading-[1.08] tracking-tight text-ink sm:text-5xl">
                   {APP_TAGLINE}
                 </h1>
@@ -51,21 +53,31 @@ const HomePage = () => {
                     I have an account
                   </Button>
                 </div>
-              </div>
-              <div className="app-backdrop grid h-full place-items-center rounded-[28px] p-5 sm:p-8">
+              </motion.div>
+              <motion.div
+                {...FADE_UP}
+                transition={{ ...FADE_UP.transition, delay: 0.08 }}
+                className="app-backdrop grid h-full place-items-center rounded-[28px] p-5 sm:p-8"
+              >
                 <Showcase className="w-full max-w-[400px] xl:max-w-[480px]" />
-              </div>
+              </motion.div>
             </section>
 
             <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {FEATURES.map(({ icon: Icon, title, text }) => (
-                <article key={title} className="rounded-3xl bg-elevated p-5">
+              {FEATURES.map(({ icon: Icon, title, text }, idx) => (
+                <motion.article
+                  key={title}
+                  initial={{ opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.24, delay: 0.1 + idx * 0.04, ease: [0.22, 1, 0.36, 1] }}
+                  className="rounded-3xl bg-elevated p-5"
+                >
                   <span className="mb-4 grid h-11 w-11 place-items-center rounded-2xl bg-accent text-on-accent">
                     <Icon size={21} />
                   </span>
                   <h3 className="mb-1 font-bold text-ink">{title}</h3>
                   <p className="text-sm text-muted">{text}</p>
-                </article>
+                </motion.article>
               ))}
             </section>
           </main>

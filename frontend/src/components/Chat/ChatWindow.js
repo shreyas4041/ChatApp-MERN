@@ -339,7 +339,7 @@ const ConversationView = ({ onToggleUserInfo, onBack }) => {
               currentUser={currentUser}
               messages={visibleMessages}
               isGroupAdmin={isGroupAdmin}
-              wallpaper={activeConversation.wallpaper || currentUser.chatWallpaper || "default"}
+              wallpaper={activeConversation.wallpaper || currentUser.chatWallpaper || "dots"}
               selected={selected}
               onStartSelect={(m) => setSelected([m])}
               onToggleSelect={toggleSelected}

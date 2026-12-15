@@ -1,24 +1,21 @@
 import React, { useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
-import { Smile } from "lucide-react";
-import EmojiPicker from "../Chat/EmojiPicker";
+import { Calendar, Car, CheckCircle2, Palmtree, Target } from "lucide-react";
 import { updateStatusMessage } from "../../redux/actions/userActions";
-import { Button, IconButton, Input, Popover } from "../ui";
+import { Button, Input } from "../ui";
 
 const PRESETS = [
-  ["🟢", "Available"],
-  ["📅", "In a meeting"],
-  ["🎯", "Focusing"],
-  ["🚗", "Commuting"],
-  ["🌴", "On leave"],
+  { icon: CheckCircle2, text: "Available" },
+  { icon: Calendar, text: "In a meeting" },
+  { icon: Target, text: "Focusing" },
+  { icon: Car, text: "Commuting" },
+  { icon: Palmtree, text: "On leave" },
 ];
 
 const StatusEditor = () => {
   const dispatch = useDispatch();
   const status = useSelector((state) => state.auth.user?.status);
-  const [emoji, setEmoji] = useState(status?.emoji || "");
   const [text, setText] = useState(status?.text || "");
-  const [anchor, setAnchor] = useState(null);
   const [saving, setSaving] = useState(false);
 
   const save = async (next) => {
@@ -26,12 +23,11 @@ const StatusEditor = () => {
     const ok = await dispatch(updateStatusMessage(next));
     setSaving(false);
     if (ok) {
-      setEmoji(next.emoji);
       setText(next.text);
     }
   };
 
-  const changed = emoji !== (status?.emoji || "") || text.trim() !== (status?.text || "");
+  const changed = text.trim() !== (status?.text || "");
 
   return (
     <section className="mb-8 rounded-2xl border border-line p-4">
@@ -41,12 +37,9 @@ const StatusEditor = () => {
         className="flex items-center gap-2"
         onSubmit={(e) => {
           e.preventDefault();
-          save({ emoji, text: text.trim() });
+          save({ emoji: "", text: text.trim() });
         }}
       >
-        <IconButton label="Choose status emoji" onClick={(e) => setAnchor(e.currentTarget)}>
-          {emoji ? <span className="text-xl">{emoji}</span> : <Smile size={20} />}
-        </IconButton>
         <Input
           aria-label="Status text"
           placeholder="What are you up to?"
@@ -60,17 +53,18 @@ const StatusEditor = () => {
         </Button>
       </form>
       <div className="mt-3 flex flex-wrap gap-2">
-        {PRESETS.map(([presetEmoji, presetText]) => (
+        {PRESETS.map(({ icon: PresetIcon, text: presetText }) => (
           <button
             key={presetText}
             type="button"
-            onClick={() => save({ emoji: presetEmoji, text: presetText })}
-            className="rounded-full bg-elevated px-3 py-1.5 text-xs font-medium text-ink hover:text-accent"
+            onClick={() => save({ emoji: "", text: presetText })}
+            className="inline-flex items-center gap-1.5 rounded-full bg-elevated px-3 py-1.5 text-xs font-medium text-ink hover:text-accent"
           >
-            {presetEmoji} {presetText}
+            <PresetIcon size={13} className="text-accent" />
+            {presetText}
           </button>
         ))}
-        {(status?.text || status?.emoji) && (
+        {status?.text && (
           <button
             type="button"
             onClick={() => save({ emoji: "", text: "" })}
@@ -80,14 +74,6 @@ const StatusEditor = () => {
           </button>
         )}
       </div>
-      <Popover open={Boolean(anchor)} anchorEl={anchor} onClose={() => setAnchor(null)} placement="bottom-start" className="w-80">
-        <EmojiPicker
-          onPick={(value) => {
-            setEmoji(value);
-            setAnchor(null);
-          }}
-        />
-      </Popover>
     </section>
   );
 };

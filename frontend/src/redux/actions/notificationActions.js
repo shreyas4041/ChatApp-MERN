@@ -85,9 +85,6 @@ export const addNotification = (notification) => (dispatch, getState) => {
     notification.type === "newMessage" &&
     chat.activeConversation?._id === notification.relatedEntity
   ) {
-    console.log(
-      "New message for active conversation, not showing notification."
-    );
     return;
   }
 
@@ -193,9 +190,7 @@ export const handleNotificationClick =
         break;
       }
       default:
-        console.log(
-          "Notification clicked: Unknown type. No specific navigation implemented."
-        );
+        break;
     }
   };
 

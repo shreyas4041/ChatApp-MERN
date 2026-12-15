@@ -88,7 +88,7 @@ const userSchema = new mongoose.Schema(
     ],
     chatWallpaper: {
       type: String,
-      default: "default",
+      default: "dots",
       maxlength: 40,
     },
     lastLoginAt: Date,

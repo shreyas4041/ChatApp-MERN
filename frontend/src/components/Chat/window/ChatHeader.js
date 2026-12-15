@@ -28,10 +28,10 @@ const Presence = ({ other, t }) => (
             time: new Date(other.lastSeen).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
           })
         : t("chat.offline")}
-    {other.status?.text || other.status?.emoji ? (
+    {other.status?.text ? (
       <span className="text-muted">
         {" · "}
-        {other.status.emoji} {other.status.text}
+        {other.status.text}
       </span>
     ) : null}
   </span>

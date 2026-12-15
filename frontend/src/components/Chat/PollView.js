@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
+import { Check } from "lucide-react";
 import api from "../../api";
 import { closePollAction, votePollAction } from "../../redux/actions/chatActions";
 import { useTranslation } from "../../i18n";
@@ -65,20 +66,18 @@ const PollView = ({ message, isOwnMessage, isAdmin }) => {
               onClick={() => vote(option._id)}
               className={cn(
                 "relative w-full overflow-hidden rounded-xl border px-3 py-2 text-left text-xs transition",
-                isOwnMessage
-                  ? "border-white/25 bg-black/10 hover:bg-black/20"
-                  : "border-line bg-surface hover:border-accent",
-                voted && "ring-2 ring-current",
+                "border-line bg-surface/80 hover:border-accent",
+                voted && "ring-2 ring-accent",
               )}
             >
               <div
-                className={cn("absolute inset-y-0 left-0 transition-all", isOwnMessage ? "bg-white/20" : "bg-accent/15")}
+                className="absolute inset-y-0 left-0 bg-accent/20 transition-all"
                 style={{ width: `${percent}%` }}
               />
               <div className="relative flex items-center justify-between gap-2 font-medium">
-                <span className="truncate">
-                  {voted ? "✓ " : ""}
-                  {option.text}
+                <span className="flex items-center gap-1 truncate">
+                  {voted && <Check size={12} className="shrink-0 text-accent" />}
+                  <span className="truncate">{option.text}</span>
                 </span>
                 <span className="shrink-0 opacity-80">
                   {count} ({percent}%)

@@ -73,9 +73,9 @@ const ConversationInfoPanel = ({ conversation, currentUser, onClose, onBlockUser
           <p className={cn("text-xs", other?.online ? "text-success" : "text-muted")}>
             {other?.online ? "online" : "offline"}
           </p>
-          {(other?.status?.text || other?.status?.emoji) && (
+          {other?.status?.text && (
             <p className="mt-2 break-words rounded-2xl bg-elevated px-3 py-1.5 text-sm text-ink">
-              {other.status.emoji} {other.status.text}
+              {other.status.text}
             </p>
           )}
         </div>

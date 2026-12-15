@@ -77,7 +77,7 @@ export const renderRichText = (text = "", options = {}) => {
           key={key}
           className={cn(
             "rounded px-1 py-0.5 font-semibold",
-            isOwn ? "bg-white/20" : isMe ? "bg-warn/25 text-ink" : "bg-accent/15 text-accent",
+            isMe ? "bg-warn/25 text-ink" : isOwn ? "bg-accent/20 text-accent" : "bg-accent/15 text-accent",
           )}
         >
           {mention}

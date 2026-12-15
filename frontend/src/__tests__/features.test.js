@@ -24,12 +24,13 @@ import ReadReceiptsModal from "../components/Chat/ReadReceiptsModal";
 import CallModal from "../components/Call/CallModal";
 import { DELETE_MESSAGE_SUCCESS } from "../redux/types";
 
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+global.IS_REACT_ACT_ENVIRONMENT = true;
 
 const mount = (node) => {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
+  // eslint-disable-next-line testing-library/no-unnecessary-act
   act(() => {
     root.render(node);
   });

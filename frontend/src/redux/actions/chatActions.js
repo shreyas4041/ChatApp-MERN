@@ -67,7 +67,6 @@ export const fetchConversations =
         if (params.toString()) url += `?${params.toString()}`;
 
         const res = await api.get(url);
-        console.log("Fetched conversations: ", res.data);
         dispatch({
           type: FETCH_CONVERSATIONS_SUCCESS,
           payload: res.data,
@@ -631,9 +630,7 @@ export const updateMessage = (messageId, content) => async (dispatch) => {
 
 export const addReaction = (messageId, emoji) => async (dispatch) => {
   try {
-    console.log("Adding reaction:", messageId, emoji);
     const res = await api.post(`/messages/${messageId}/reaction`, { emoji });
-    console.log("Reaction added:", res.data);
     dispatch({
       type: ADD_REACTION_SUCCESS,
       payload: { message: res.data },

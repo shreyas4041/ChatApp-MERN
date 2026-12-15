@@ -24,7 +24,7 @@ const authResponse = (user, token) => ({
   role: user.role,
   status: user.status || { text: "", emoji: "" },
   chatFolders: user.chatFolders || [],
-  chatWallpaper: user.chatWallpaper || "default",
+  chatWallpaper: user.chatWallpaper || "dots",
   accountStatus: user.accountStatus,
   privacy: user.privacy || {
     showOnlineStatus: "everyone",

@@ -8,6 +8,7 @@
     "date-fns": "^2.29.3",
     "dompurify": "^3.5.0",
     "emoji-picker-react": "^4.12.2",
+    "framer-motion": "^15.0.2",
     "keycloak-js": "^26.2.0",
     "lodash": "^4.17.21",
     "lucide-react": "^1.85.0",

@@ -276,17 +276,12 @@ export const initializeSocket = (dispatch, userId) => {
   });
 
   socket.on("groupDetailsUpdated", (conversation) => {
-    console.log("Group details updated:", conversation);
     dispatch({
       type: SOCKET_GROUP_DETAILS_UPDATED,
       payload: { conversation },
     });
   });
-  socket.on("notificationsMarkedAsRead", ({ notificationId, updatedCount }) => {
-    console.log(
-      `Notifications marked as read: ${notificationId || "all"
-      }, count: ${updatedCount}`
-    );
+  socket.on("notificationsMarkedAsRead", ({ notificationId }) => {
     dispatch({
       type: MARK_NOTIFICATIONS_AS_READ,
       payload: { notificationId },
