@@ -159,7 +159,7 @@ const AppShell = () => {
       className={cn(
         "flex h-full w-full overflow-hidden",
         isDesktop
-          ? "flex-row bg-frame p-1.5"
+          ? "flex-row bg-page p-1.5 dark:bg-frame"
           : "flex-col",
       )}
     >
@@ -167,7 +167,7 @@ const AppShell = () => {
       {isDesktop && (
         <nav
           aria-label="Main navigation"
-          className="no-scrollbar flex w-[70px] shrink-0 flex-col items-center gap-1 overflow-y-auto py-3"
+          className="no-scrollbar mr-1.5 flex w-[70px] shrink-0 flex-col items-center gap-1 overflow-y-auto rounded-2xl bg-frame py-3"
         >
           <BrandMark size={40} className="mb-5" />
 

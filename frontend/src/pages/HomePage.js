@@ -22,7 +22,7 @@ const HomePage = () => {
   const themeMode = useSelector((state) => state.theme.mode);
 
   return (
-    <div className="flex min-h-[100dvh] w-full flex-col bg-frame md:p-1.5">
+    <div className="flex min-h-[100dvh] w-full flex-col bg-page dark:bg-frame md:p-1.5">
         <div className="flex flex-1 flex-col bg-surface md:rounded-[24px]">
           <header className="flex items-center justify-between px-5 py-4 sm:px-8 sm:py-6 lg:px-14">
             <BrandLogo size={40} />

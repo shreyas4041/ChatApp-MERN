@@ -35,9 +35,13 @@ A full-stack real-time messaging, workspace collaboration, and WebRTC audio/vide
 | :---: | :---: |
 | ![Chat Workspace](./docs/screenshots/chat-workspace.png) | ![Meetings](./docs/screenshots/meetings-page.png) |
 
-| Calls & Recordings | Settings & Status Presets |
+| Calls & Recordings | People & Contacts |
 | :---: | :---: |
-| ![Calls](./docs/screenshots/calls-page.png) | ![Settings](./docs/screenshots/settings-themes.png) |
+| ![Calls](./docs/screenshots/calls-page.png) | ![People](./docs/screenshots/people-page.png) |
+
+| Settings & Status Presets | Appearance, Languages & Themes |
+| :---: | :---: |
+| ![Settings Profile](./docs/screenshots/settings-profile.png) | ![Appearance & Themes](./docs/screenshots/settings-themes.png) |
 
 ---
 

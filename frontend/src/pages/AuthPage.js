@@ -32,7 +32,7 @@ const AuthPage = ({ initialMode = null }) => {
 
   return (
     <div className="app-viewport flex w-full">
-      <div className="flex h-full w-full overflow-hidden md:gap-1.5 md:bg-frame md:p-1.5">
+      <div className="flex h-full w-full overflow-hidden md:gap-1.5 md:bg-page md:p-1.5 dark:md:bg-frame">
         {/* ---- Form ---- */}
         <section className="no-scrollbar relative flex min-w-0 flex-1 flex-col overflow-y-auto bg-surface md:rounded-[24px]">
           <div

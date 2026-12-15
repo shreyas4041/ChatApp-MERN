@@ -505,14 +505,14 @@ const MessageItem = ({
                 ? cn(
                     "p-1.5",
                     isOwnMessage
-                      ? "rounded-br-[6px] bg-accent/15 text-ink ring-1 ring-accent/25"
-                      : "rounded-bl-[6px] bg-elevated text-ink",
+                      ? "rounded-br-[6px] bg-accent/18 text-ink ring-1 ring-accent/30 dark:bg-accent/15 dark:ring-accent/25"
+                      : "rounded-bl-[6px] bg-elevated text-ink ring-1 ring-line/60 dark:ring-0",
                   )
                 : cn(
                     "px-3 py-1.5",
                     isOwnMessage
-                      ? "rounded-br-[6px] bg-accent/15 text-ink ring-1 ring-accent/25"
-                      : "rounded-bl-[6px] bg-elevated text-ink",
+                      ? "rounded-br-[6px] bg-accent/18 text-ink ring-1 ring-accent/30 dark:bg-accent/15 dark:ring-accent/25"
+                      : "rounded-bl-[6px] bg-elevated text-ink ring-1 ring-line/60 dark:ring-0",
                   ),
           )}
         >

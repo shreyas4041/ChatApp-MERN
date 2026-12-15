@@ -8,19 +8,19 @@
              Neutral Gray + Emerald in dark mode (zero purple/indigo tint).
    ------------------------------------------------------------------------ */
 :root {
-  --page: 242 240 235;      /* warm neutral backdrop */
-  --frame: 20 20 22;        /* neutral dark rail */
-  --canvas: 250 248 245;    /* #FAF8F5 warm ivory */
-  --surface: 255 255 255;   /* crisp white panels */
-  --elevated: 243 242 239;  /* soft neutral gray bubbles & hover */
-  --line: 228 226 221;
-  --ink: 24 24 27;
-  --muted: 100 100 106;
-  --faint: 156 156 162;
-  --danger: 225 54 78;
-  --success: 16 163 107;
-  --warn: 217 119 6;
-  --orange: 249 115 82;     /* unread counters */
+  --page: 235 233 227;      /* #EBE9E3 warm stone backdrop */
+  --frame: 28 30 33;        /* #1C1E21 soft charcoal rail */
+  --canvas: 245 243 238;    /* #F5F3EE warm paper chat canvas */
+  --surface: 252 251 248;   /* #FCFBF8 soft warm ivory panels */
+  --elevated: 234 232 225;  /* #EAE8E1 warm stone bubbles & hover */
+  --line: 214 211 202;      /* #D6D3CA gentle border */
+  --ink: 31 35 40;          /* #1F2328 soft charcoal ink */
+  --muted: 88 94 103;       /* #585E67 readable muted text */
+  --faint: 132 138 148;     /* #848A94 */
+  --danger: 214 45 69;
+  --success: 15 148 96;
+  --warn: 202 108 4;
+  --orange: 238 104 72;     /* unread counters */
 
   --accent: 15 118 110;     /* deep editorial teal (#0F766E) */
   --on-accent: 255 255 255;
@@ -53,11 +53,14 @@
 .dark[data-accent="ivory"] { --accent: 45 212 191; --on-accent: 4 36 33; }
 
 [data-accent="blue"] {
-  --page: 222 232 248;
-  --frame: 12 20 38;
-  --canvas: 245 248 255;
-  --elevated: 232 239 252;
-  --line: 214 224 242;
+  --page: 226 234 246;
+  --frame: 18 27 46;
+  --canvas: 242 246 252;
+  --surface: 249 251 255;
+  --elevated: 228 236 249;
+  --line: 206 218 236;
+  --ink: 24 34 54;
+  --muted: 84 98 122;
   --accent: 37 99 235;
   --on-accent: 255 255 255;
 }
@@ -76,11 +79,14 @@
 }
 
 [data-accent="gold"] {
-  --page: 238 232 220;
-  --frame: 22 20 18;
-  --canvas: 250 247 240;
-  --elevated: 240 234 222;
-  --line: 224 215 198;
+  --page: 235 229 218;
+  --frame: 28 25 22;
+  --canvas: 247 244 236;
+  --surface: 253 251 246;
+  --elevated: 235 229 216;
+  --line: 216 207 190;
+  --ink: 36 31 24;
+  --muted: 98 90 78;
   --accent: 166 124 30;
   --on-accent: 255 255 255;
 }
@@ -200,12 +206,12 @@
 
 /* ===== Chat wallpapers ===== */
 .wallpaper-dots {
-  background-image: radial-gradient(rgb(var(--accent) / 0.18) 1.2px, transparent 1.2px);
+  background-image: radial-gradient(rgb(var(--accent) / 0.14) 1.2px, transparent 1.2px);
   background-size: 18px 18px;
 }
 .wallpaper-grid {
-  background-image: linear-gradient(rgb(var(--accent) / 0.08) 1px, transparent 1px),
-    linear-gradient(90deg, rgb(var(--accent) / 0.08) 1px, transparent 1px);
+  background-image: linear-gradient(rgb(var(--accent) / 0.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(var(--accent) / 0.06) 1px, transparent 1px);
   background-size: 28px 28px;
 }
 .wallpaper-lines {
