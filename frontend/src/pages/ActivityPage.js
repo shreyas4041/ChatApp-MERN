@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
-import { AtSign, BellRing, CheckSquare, MessageSquareText, Trash2 } from "lucide-react";
+import { AtSign, BellRing, Building2, CheckSquare, Hash, Lock, MessageSquareText, Trash2 } from "lucide-react";
 import MyTasks from "../components/Tasks/MyTasks";
+import { setActiveConversation } from "../redux/actions/chatActions";
 import { cancelReminder, fetchActivity, fetchReminders, goToMessage } from "../redux/actions/threadActions";
 import { snippetOf } from "../utils/chat";
 import PageCard, { PageBody, PageHeader } from "../components/ui/PageCard";
@@ -37,7 +38,12 @@ const ActivityPage = () => {
   const navigate = useNavigate();
   const { activity, reminders } = useSelector((state) => state.thread);
   const conversations = useSelector((state) => state.chat.conversations);
+  const currentWorkspace = useSelector((state) => state.workspace?.active);
   const [tab, setTab] = useState("mentions");
+
+  const workspaceChannels = (conversations || [])
+    .filter((c) => c.isChannel && (!currentWorkspace?._id || c.workspace === currentWorkspace._id))
+    .sort((a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0));
 
   useEffect(() => {
     dispatch(fetchActivity());
@@ -64,12 +70,49 @@ const ActivityPage = () => {
           tabs={[
             { value: "mentions", label: t("activity.mentions"), icon: <AtSign size={15} className="hidden sm:block" /> },
             { value: "threads", label: t("activity.threads"), icon: <MessageSquareText size={15} className="hidden sm:block" /> },
-            { value: "reminders", label: t("activity.reminders"), icon: <BellRing size={15} className="hidden sm:block" /> },
+            { value: "reminders", label: t("activity.reminders"), count: reminders.length || undefined, icon: <BellRing size={15} className="hidden sm:block" /> },
             { value: "tasks", label: t("activity.myTasks"), icon: <CheckSquare size={15} className="hidden sm:block" /> },
+            { value: "workspace", label: "Workspace", count: workspaceChannels.length || undefined, icon: <Building2 size={15} className="hidden sm:block" /> },
           ]}
         />
         <div className="mt-4">
-          {tab === "tasks" ? (
+          {tab === "workspace" ? (
+            workspaceChannels.length ? (
+              <ul className="space-y-1.5">
+                {workspaceChannels.map((ch) => (
+                  <li key={ch._id}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        dispatch(setActiveConversation(ch));
+                        navigate("/chat");
+                      }}
+                      className="flex w-full items-center gap-3 rounded-2xl p-3 text-left transition hover:bg-elevated"
+                    >
+                      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-accent/15 text-accent">
+                        {ch.visibility === "private" ? <Lock size={16} /> : <Hash size={16} />}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-semibold text-ink">
+                          #{ch.name}
+                        </span>
+                        <span className="block truncate text-xs text-muted">
+                          {ch.lastMessagePreview || ch.topic || "No recent activity"}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-xs text-muted">
+                        {ch.members?.length || 0} members
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <EmptyState icon={Building2} title="No workspace activity yet">
+                Channel updates and recent posts in your workspace appear here.
+              </EmptyState>
+            )
+          ) : tab === "tasks" ? (
             <MyTasks />
           ) : tab === "reminders" ? (
             reminders.length ? (

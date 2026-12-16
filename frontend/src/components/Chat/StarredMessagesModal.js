@@ -1,21 +1,21 @@
 import React, { useEffect, useState } from "react";
+import { useDispatch } from "react-redux";
 import { Star } from "lucide-react";
-import api from "../../api";
+import { fetchStarredMessages } from "../../redux/actions/chatActions";
 import { Avatar, EmptyState, Modal, Spinner } from "../ui";
 
 const StarredMessagesModal = ({ open, onClose, conversationId, onJump }) => {
+  const dispatch = useDispatch();
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     if (!open) return;
     setLoading(true);
-    const url = conversationId ? `/messages/starred?conversationId=${conversationId}` : "/messages/starred";
-    api
-      .get(url)
-      .then(({ data }) => setItems(data || []))
+    dispatch(fetchStarredMessages(conversationId))
+      .then((data) => setItems(data || []))
       .finally(() => setLoading(false));
-  }, [open, conversationId]);
+  }, [dispatch, open, conversationId]);
 
   return (
     <Modal open={open} onClose={onClose} title="Starred messages" size="sm">

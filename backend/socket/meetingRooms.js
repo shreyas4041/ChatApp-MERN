@@ -9,6 +9,8 @@ const admitted = new Map();
 const whiteboards = new Map();
 // Live in-meeting polls: code -> Array<{ id, question, options: [{ text, votes: string[] }], createdBy }>
 const polls = new Map();
+// Breakout rooms: code -> Array<{ id, name, members: string[] }>
+const breakouts = new Map();
 
 const getRoom = (code) => rooms.get(code);
 const roomSize = (code) => rooms.get(code)?.size || 0;
@@ -85,12 +87,33 @@ const votePoll = (code, pollId, optionIndex, userId) => {
   return list;
 };
 
+const getBreakouts = (code) => breakouts.get(code) || [];
+const createBreakouts = (code, names) => {
+  const list = names.map((name, idx) => ({ id: `room-${idx + 1}`, name, members: [] }));
+  breakouts.set(code, list);
+  return list;
+};
+const joinBreakout = (code, roomId, userId) => {
+  const list = breakouts.get(code);
+  if (!list) return [];
+  list.forEach((r) => {
+    r.members = r.members.filter((id) => id !== userId);
+    if (roomId && r.id === roomId) r.members.push(userId);
+  });
+  return list;
+};
+const closeBreakouts = (code) => {
+  breakouts.set(code, []);
+  return [];
+};
+
 const closeRoom = (code) => {
   rooms.delete(code);
   waitingRooms.delete(code);
   admitted.delete(code);
   whiteboards.delete(code);
   polls.delete(code);
+  breakouts.delete(code);
 };
 
 const isUserInMeeting = (userId) => [...rooms.values()].some((room) => room.has(userId));
@@ -120,6 +143,10 @@ module.exports = {
   getPolls,
   addPoll,
   votePoll,
+  getBreakouts,
+  createBreakouts,
+  joinBreakout,
+  closeBreakouts,
   closeRoom,
   listRooms,
   isUserInMeeting,

@@ -1,10 +1,12 @@
 import React, { useState } from "react";
+import { useDispatch } from "react-redux";
 import { ArrowLeft, AtSign, KeyRound, Lock, Smartphone } from "lucide-react";
 import { toast } from "react-toastify";
-import api from "../../api";
+import { confirmPasswordReset, requestPasswordReset } from "../../redux/actions/authActions";
 import { Alert, Button, Input } from "../ui";
 
 const ForgotPasswordForm = ({ initialEmail = "", initialCode = "", onDone }) => {
+  const dispatch = useDispatch();
   const [step, setStep] = useState(initialCode ? "reset" : "request");
   const [identifier, setIdentifier] = useState(initialEmail);
   const [code, setCode] = useState(initialCode);
@@ -24,11 +26,11 @@ const ForgotPasswordForm = ({ initialEmail = "", initialCode = "", onDone }) => 
     setError("");
     setInfo("");
     try {
-      const res = await api.post("/auth/forgot-password", { identifier: identifier.trim() });
-      setInfo(res.data.message);
-      if (res.data.devResetCode) {
-        setDevPreview(res.data);
-        setCode(res.data.devResetCode);
+      const data = await dispatch(requestPasswordReset(identifier));
+      setInfo(data.message);
+      if (data.devResetCode) {
+        setDevPreview(data);
+        setCode(data.devResetCode);
       }
       setStep("reset");
     } catch (err) {
@@ -49,12 +51,14 @@ const ForgotPasswordForm = ({ initialEmail = "", initialCode = "", onDone }) => 
     setLoading(true);
     setError("");
     try {
-      const res = await api.post("/auth/reset-password", {
-        identifier: identifier.trim(),
-        code: code.trim(),
-        newPassword,
-      });
-      toast.success(res.data.message || "Password updated!");
+      const data = await dispatch(
+        confirmPasswordReset({
+          identifier: identifier.trim(),
+          code: code.trim(),
+          newPassword,
+        }),
+      );
+      toast.success(data.message || "Password updated!");
       onDone?.();
     } catch (err) {
       setError(err.response?.data?.message || "Could not reset password.");

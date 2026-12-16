@@ -904,3 +904,48 @@ export const joinGroupByInvite = (inviteCode) => async (dispatch) => {
     return { error: err.response?.data?.message || "Could not join group." };
   }
 };
+
+export const fetchMyPollVote = (messageId) => async () => {
+  const { data } = await api.get(`/messages/${messageId}/poll/my-vote`);
+  return data.myVotes || [];
+};
+
+export const fetchScheduledMessages = (conversationId) => async () => {
+  const { data } = await api.get(`/messages/scheduled?conversationId=${conversationId}`);
+  return data || [];
+};
+
+export const createScheduledMessage = (payload) => async () => {
+  const { data } = await api.post("/messages/scheduled", payload);
+  return data;
+};
+
+export const cancelScheduledMessage = (id) => async () => {
+  await api.delete(`/messages/scheduled/${id}`);
+};
+
+export const fetchMyTasks = () => async () => {
+  const data = await attempt(async () => (await api.get("/conversations/tasks/mine")).data);
+  return data || [];
+};
+
+export const fetchActiveDrafts = () => async () => {
+  const { data } = await api.get("/conversations?archived=false");
+  return Array.isArray(data) ? data : [];
+};
+
+export const fetchStarredMessages = (conversationId) => async () => {
+  const url = conversationId ? `/messages/starred?conversationId=${conversationId}` : "/messages/starred";
+  const { data } = await api.get(url);
+  return data || [];
+};
+
+export const fetchLinkPreview = (url) => async () => {
+  const { data } = await api.get(`/messages/link-preview?url=${encodeURIComponent(url)}`);
+  return data;
+};
+
+export const searchGifs = (query) => async () => {
+  const { data } = await api.get(`/messages/gifs?q=${encodeURIComponent(query)}`);
+  return data || [];
+};

@@ -29,10 +29,11 @@ import {
   UserPlus,
   X,
 } from "lucide-react";
-import api, { API_URL } from "../../api";
+import { API_URL } from "../../api";
 import {
   addReaction,
   deleteMessage,
+  fetchLinkPreview,
   forwardMessagesAction,
   removeReaction,
   saveMessageTranscript,
@@ -149,16 +150,15 @@ const MessageItem = ({
     const match = message.content.match(/https?:\/\/[^\s<]+/i);
     if (!match) return;
     let cancelled = false;
-    api
-      .get(`/messages/link-preview?url=${encodeURIComponent(match[0])}`)
-      .then(({ data }) => {
+    dispatch(fetchLinkPreview(match[0]))
+      .then((data) => {
         if (!cancelled && data?.url) setLazyPreview(data);
       })
       .catch(() => { });
     return () => {
       cancelled = true;
     };
-  }, [message._id, message.type, message.content, message.linkPreview]);
+  }, [dispatch, message._id, message.type, message.content, message.linkPreview]);
 
   const isGroup = Boolean(activeConversation?.isGroupChat);
   const fileUrl = message.fileUrl ? getFullFileUrl(message.fileUrl) : null;

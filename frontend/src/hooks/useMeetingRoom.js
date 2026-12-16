@@ -37,12 +37,14 @@ export default function useMeetingRoom(code) {
   const iceServersRef = useRef([]);
   // "idle" | "waiting" | "joining" | "joined" | "ended" | "replaced" | "kicked" | "rejected" | "disconnected" | "error"
   const [phase, setPhase] = useState("idle");
+  const [endSummary, setEndSummary] = useState(null);
   const [error, setError] = useState("");
   const [participants, setParticipants] = useState({});
   const [waitingList, setWaitingList] = useState([]);
   const [waitingRoomEnabled, setWaitingRoomEnabled] = useState(false);
   const [chatMessages, setChatMessages] = useState([]);
   const [polls, setPolls] = useState([]);
+  const [breakouts, setBreakouts] = useState([]);
   const [strokes, setStrokes] = useState([]);
   const [reactions, setReactions] = useState([]);
   const [self, setSelf] = useState(null);
@@ -53,6 +55,7 @@ export default function useMeetingRoom(code) {
   const [hasMic, setHasMic] = useState(false);
   const [blurEnabled, setBlurEnabled] = useState(false);
   const [backgroundMode, setBackgroundMode] = useState("blur");
+  const [customBgUrl, setCustomBgUrl] = useState(null);
   const [recording, setRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [selectedDevices, setSelectedDevices] = useState({ audioInput: "", videoInput: "" });
@@ -191,14 +194,15 @@ export default function useMeetingRoom(code) {
   }, [publishMedia]);
 
   const applyBackgroundMode = useCallback(
-    (mode) => {
+    (mode, imageUrl = customBgUrl) => {
       setBackgroundMode(mode);
+      if (imageUrl && mode === "custom") setCustomBgUrl(imageUrl);
       if (!cameraTrackRef.current) {
         toast.info("Turn on your camera first to use background effects.");
         return;
       }
       blurStopRef.current?.();
-      const { track, stop } = createBlurredVideoTrack(cameraTrackRef.current, mode);
+      const { track, stop } = createBlurredVideoTrack(cameraTrackRef.current, mode, imageUrl);
       blurStopRef.current = stop;
       blurredTrackRef.current = track;
       setBlurEnabled(true);
@@ -207,7 +211,16 @@ export default function useMeetingRoom(code) {
       }
       rebuildPreview();
     },
-    [rebuildPreview, replaceOutgoingVideo],
+    [customBgUrl, rebuildPreview, replaceOutgoingVideo],
+  );
+
+  const applyCustomBackground = useCallback(
+    (file) => {
+      if (!file) return;
+      const url = URL.createObjectURL(file);
+      applyBackgroundMode("custom", url);
+    },
+    [applyBackgroundMode],
   );
 
   const toggleBackgroundBlur = useCallback(() => {
@@ -306,6 +319,18 @@ export default function useMeetingRoom(code) {
 
   const voteMeetingPoll = useCallback((pollId, optionIndex) => {
     socketRef.current?.emit("meeting:poll-vote", { pollId, optionIndex });
+  }, []);
+
+  const createBreakouts = useCallback((count = 2) => {
+    socketRef.current?.emit("meeting:breakout-create", { count });
+  }, []);
+
+  const joinBreakout = useCallback((roomId) => {
+    socketRef.current?.emit("meeting:breakout-join", { roomId });
+  }, []);
+
+  const closeBreakouts = useCallback(() => {
+    socketRef.current?.emit("meeting:breakout-close");
   }, []);
 
   // Host controls
@@ -589,6 +614,7 @@ export default function useMeetingRoom(code) {
         setWaitingRoomEnabled(Boolean(reply.meeting?.waitingRoomEnabled));
         setChatMessages(reply.chatLog || []);
         setPolls(reply.polls || []);
+        setBreakouts(reply.breakouts || []);
         setStrokes(reply.whiteboard || []);
         setPhase("joined");
 
@@ -656,7 +682,8 @@ export default function useMeetingRoom(code) {
     };
     const onLeft = ({ userId }) => removeParticipant(userId);
     const onMedia = ({ userId, ...media }) => updateParticipant(userId, { media });
-    const onEnded = () => {
+    const onEnded = (payload) => {
+      if (payload?.summary) setEndSummary(payload.summary);
       teardown();
       setPhase("ended");
     };
@@ -715,9 +742,11 @@ export default function useMeetingRoom(code) {
     const onStroke = (stroke) => setStrokes((prev) => [...prev.slice(-499), stroke]);
     const onBoardClear = () => setStrokes([]);
     const onPolls = ({ polls: next }) => setPolls(next || []);
+    const onBreakouts = ({ breakouts: next }) => setBreakouts(next || []);
     socket.on("meeting:board-stroke", onStroke);
     socket.on("meeting:board-clear", onBoardClear);
     socket.on("meeting:polls", onPolls);
+    socket.on("meeting:breakouts", onBreakouts);
 
     return () => {
       socket.off("disconnect", onDisconnect);
@@ -738,6 +767,7 @@ export default function useMeetingRoom(code) {
       socket.off("meeting:board-stroke", onStroke);
       socket.off("meeting:board-clear", onBoardClear);
       socket.off("meeting:polls", onPolls);
+      socket.off("meeting:breakouts", onBreakouts);
     };
   }, [socket, createPeer, handleSignal, join, publishMedia, removeParticipant, teardown, updateParticipant]);
 
@@ -760,6 +790,7 @@ export default function useMeetingRoom(code) {
 
   return {
     phase,
+    endSummary,
     error,
     setError,
     participants,
@@ -776,6 +807,7 @@ export default function useMeetingRoom(code) {
     blurEnabled,
     backgroundMode,
     applyBackgroundMode,
+    applyCustomBackground,
     recording,
     recordingSeconds,
     startLocalMedia,
@@ -792,6 +824,10 @@ export default function useMeetingRoom(code) {
     polls,
     createMeetingPoll,
     voteMeetingPoll,
+    breakouts,
+    createBreakouts,
+    joinBreakout,
+    closeBreakouts,
     toggleWaitingRoom,
     admitGuest,
     rejectGuest,

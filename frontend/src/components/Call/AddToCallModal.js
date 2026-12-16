@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from "react";
-import { useSelector } from "react-redux";
+import { useDispatch, useSelector } from "react-redux";
 import { Check, Search, UserPlus } from "lucide-react";
-import api from "../../api";
+import { fetchFriends } from "../../redux/actions/friendRequestActions";
+import { searchUsersByQuery } from "../../redux/actions/userActions";
 import { Avatar, Button, Input, Modal } from "../ui";
 
 /**
@@ -9,6 +10,7 @@ import { Avatar, Button, Input, Modal } from "../ui";
  * upgrading the call into a live Vynora group call.
  */
 const AddToCallModal = ({ open, onClose, peerId, onConfirm }) => {
+  const dispatch = useDispatch();
   const currentUser = useSelector((state) => state.auth.user);
   const cachedFriends = useSelector((state) => state.users?.friends || []);
   const [contacts, setContacts] = useState([]);
@@ -22,21 +24,12 @@ const AddToCallModal = ({ open, onClose, peerId, onConfirm }) => {
       setQuery("");
       return;
     }
-    let cancelled = false;
     if (cachedFriends.length > 0) {
       setContacts(cachedFriends);
     } else {
-      api
-        .get("/friends")
-        .then((res) => {
-          if (!cancelled && Array.isArray(res.data)) setContacts(res.data);
-        })
-        .catch(() => {});
+      dispatch(fetchFriends()).catch(() => {});
     }
-    return () => {
-      cancelled = true;
-    };
-  }, [open, cachedFriends]);
+  }, [dispatch, open, cachedFriends]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -46,15 +39,14 @@ const AddToCallModal = ({ open, onClose, peerId, onConfirm }) => {
       return undefined;
     }
     const timer = setTimeout(() => {
-      api
-        .get(`/users/search?query=${encodeURIComponent(trimmed)}`)
-        .then((res) => {
-          if (Array.isArray(res.data)) setContacts(res.data);
+      dispatch(searchUsersByQuery(trimmed))
+        .then((users) => {
+          if (Array.isArray(users)) setContacts(users);
         })
         .catch(() => {});
     }, 250);
     return () => clearTimeout(timer);
-  }, [open, query, cachedFriends]);
+  }, [dispatch, open, query, cachedFriends]);
 
   const candidates = contacts.filter(
     (u) => u?._id && u._id !== currentUser?._id && u._id !== peerId,

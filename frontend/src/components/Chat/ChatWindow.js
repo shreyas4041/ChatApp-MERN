@@ -3,7 +3,8 @@ import { useSelector, useDispatch } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
 import { Forward, Trash2, X } from "lucide-react";
-import api from "../../api";
+import { fetchActiveGroupMeeting, startOrJoinGroupMeeting } from "../../redux/actions/meetingActions";
+import { findUserByUsername } from "../../redux/actions/userActions";
 import MessageInput from "./MessageInput";
 import { MAX_FORWARD } from "./ForwardMessageModal";
 import ChatHeader from "./window/ChatHeader";
@@ -90,11 +91,10 @@ const ConversationView = ({ onToggleUserInfo, onBack }) => {
   // Check if a group call is already live in this group.
   useEffect(() => {
     if (!isGroup) return;
-    api
-      .get(`/meetings/group/${activeConversation._id}/active`)
-      .then(({ data }) => setActiveGroupCall(data || null))
+    dispatch(fetchActiveGroupMeeting(activeConversation._id))
+      .then((data) => setActiveGroupCall(data || null))
       .catch(() => setActiveGroupCall(null));
-  }, [activeConversation._id, isGroup]);
+  }, [dispatch, activeConversation._id, isGroup]);
 
   const open = (name, details) => setDialog({ name, ...details });
   const close = () => setDialog(null);
@@ -178,7 +178,7 @@ const ConversationView = ({ onToggleUserInfo, onBack }) => {
         return false;
       }
       try {
-        const { data } = await api.get(`/users?search=${encodeURIComponent(username)}`);
+        const data = await dispatch(findUserByUsername(username));
         const person = (data.users || data).find((u) => u.username?.toLowerCase() === username);
         if (!person) {
           toast.error(`No user called @${username}.`);
@@ -197,7 +197,7 @@ const ConversationView = ({ onToggleUserInfo, onBack }) => {
 
   const startHuddle = async () => {
     try {
-      const { data } = await api.post(`/meetings/group/${activeConversation._id}`, { callType: "audio" });
+      const data = await dispatch(startOrJoinGroupMeeting(activeConversation._id, "audio"));
       navigate(`/meet/${data.code}?autoJoin=1`);
     } catch (err) {
       toast.error(err.response?.data?.message || "Could not start the huddle.");
@@ -207,7 +207,7 @@ const ConversationView = ({ onToggleUserInfo, onBack }) => {
   const handleCall = async (callType = "audio") => {
     if (isGroup) {
       try {
-        const { data } = await api.post(`/meetings/group/${activeConversation._id}`, { callType });
+        const data = await dispatch(startOrJoinGroupMeeting(activeConversation._id, callType));
         navigate(`/meet/${data.code}`);
       } catch (err) {
         toast.error(err.response?.data?.message || "Could not start group call.");

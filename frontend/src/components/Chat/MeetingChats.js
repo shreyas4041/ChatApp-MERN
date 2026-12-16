@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { useSelector } from "react-redux";
+import { useDispatch, useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
 import { CalendarDays, SendHorizontal, Video } from "lucide-react";
-import api from "../../api";
+import { fetchMeetingChat, fetchMeetingChats, postMeetingChatMessage } from "../../redux/actions/meetingActions";
 import { getSocket } from "../../services/socketService";
 import { useTranslation } from "../../i18n";
 import { formatListTime } from "../../utils/chat";
@@ -30,20 +30,20 @@ const useMeetingMessages = (handler) => {
 
 /** The sidebar list of meetings that have a chat. */
 export const MeetingChatList = ({ query, onOpen }) => {
+  const dispatch = useDispatch();
   const { t } = useTranslation();
   const currentUserId = useSelector((s) => s.auth.user?._id);
   const [chats, setChats] = useState(null);
   const [failed, setFailed] = useState(false);
 
   const load = useCallback(() => {
-    api
-      .get("/meetings/chats")
-      .then(({ data }) => {
+    dispatch(fetchMeetingChats())
+      .then((data) => {
         setChats(data);
         setFailed(false);
       })
       .catch(() => setFailed(true));
-  }, []);
+  }, [dispatch]);
   useEffect(() => {
     load();
   }, [load]);
@@ -92,6 +92,7 @@ export const MeetingChatList = ({ query, onOpen }) => {
 
 /** One meeting's chat, readable and writable after the meeting too. */
 export const MeetingChatModal = ({ chat, onClose }) => {
+  const dispatch = useDispatch();
   const { t } = useTranslation();
   const navigate = useNavigate();
   const currentUserId = useSelector((s) => s.auth.user?._id);
@@ -103,9 +104,8 @@ export const MeetingChatModal = ({ chat, onClose }) => {
 
   useEffect(() => {
     let cancelled = false;
-    api
-      .get(`/meetings/${chat.code}/chat`)
-      .then(({ data }) => {
+    dispatch(fetchMeetingChat(chat.code))
+      .then((data) => {
         if (cancelled) return;
         setStatus(data.status);
         // Keep anything that arrived live while this was loading.
@@ -121,7 +121,7 @@ export const MeetingChatModal = ({ chat, onClose }) => {
     };
     // Load once per meeting; `t` and `onClose` change identity on every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chat.code]);
+  }, [chat.code, dispatch]);
 
   useMeetingMessages(
     useCallback(
@@ -142,7 +142,7 @@ export const MeetingChatModal = ({ chat, onClose }) => {
     if (!body || sending) return;
     setSending(true);
     try {
-      const { data } = await api.post(`/meetings/${chat.code}/chat`, { text: body });
+      const data = await dispatch(postMeetingChatMessage(chat.code, body));
       setMessages((list) => merge(list || [], [data]));
       setText("");
     } catch (err) {

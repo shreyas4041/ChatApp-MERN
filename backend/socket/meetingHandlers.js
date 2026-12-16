@@ -208,6 +208,7 @@ const registerMeetingHandlers = (io, socket) => {
         ok: true,
         whiteboard: rooms.getWhiteboard(code),
         polls: rooms.getPolls(code),
+        breakouts: rooms.getBreakouts(code),
         waiting: false,
         you: entry.user,
         isHost,
@@ -391,6 +392,31 @@ const registerMeetingHandlers = (io, socket) => {
     if (typeof pollId !== "string" || !Number.isInteger(optionIndex)) return;
     const next = rooms.votePoll(currentCode, pollId, optionIndex, userId);
     if (next) io.to(rooms.roomName(currentCode)).emit("meeting:polls", { polls: next });
+  });
+
+  // ----- Breakout rooms -----
+  socket.on("meeting:breakout-create", async (data = {}) => {
+    const meeting = await requireHost(currentCode);
+    if (!meeting) return;
+    const count = Math.min(6, Math.max(2, Number(data.count) || 2));
+    const names = Array.isArray(data.names) && data.names.length >= 2
+      ? data.names.slice(0, 6).map((n) => String(n).trim().slice(0, 40) || "Room")
+      : Array.from({ length: count }, (_, i) => `Breakout ${i + 1}`);
+    const list = rooms.createBreakouts(currentCode, names);
+    io.to(rooms.roomName(currentCode)).emit("meeting:breakouts", { breakouts: list });
+  });
+
+  socket.on("meeting:breakout-join", (data = {}) => {
+    if (!currentCode) return;
+    const list = rooms.joinBreakout(currentCode, data.roomId || null, userId);
+    io.to(rooms.roomName(currentCode)).emit("meeting:breakouts", { breakouts: list });
+  });
+
+  socket.on("meeting:breakout-close", async () => {
+    const meeting = await requireHost(currentCode);
+    if (!meeting) return;
+    const list = rooms.closeBreakouts(currentCode);
+    io.to(rooms.roomName(currentCode)).emit("meeting:breakouts", { breakouts: list });
   });
 
   socket.on("meeting:leave", () => leave());

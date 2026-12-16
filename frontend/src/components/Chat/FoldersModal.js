@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useDispatch } from "react-redux";
 import { Plus, Trash2 } from "lucide-react";
 import { updateChatPreferences } from "../../redux/actions/userActions";
@@ -9,10 +9,12 @@ const MAX_FOLDERS = 12;
 const FoldersModal = ({ open, onClose, folders }) => {
   const dispatch = useDispatch();
   const [list, setList] = useState(folders);
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
-    if (open) setList(folders);
-  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (open && !wasOpenRef.current) setList(folders);
+    wasOpenRef.current = open;
+  }, [open, folders]);
 
   const save = async () => {
     const chatFolders = list.map((f) => ({ id: f.id, name: f.name.trim() })).filter((f) => f.name);

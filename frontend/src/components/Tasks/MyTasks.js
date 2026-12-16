@@ -1,10 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { useDispatch } from "react-redux";
 import { useNavigate } from "react-router-dom";
-import api from "../../api";
-import { updateConversationTask } from "../../redux/actions/chatActions";
+import { fetchMyTasks, updateConversationTask } from "../../redux/actions/chatActions";
 import { goToMessage } from "../../redux/actions/threadActions";
-import { attempt } from "../../redux/actions/request";
 import { formatDue, isOverdue } from "../../utils/tasks";
 import { useTranslation } from "../../i18n";
 import { EmptyState, Spinner, cn } from "../ui";
@@ -19,13 +17,11 @@ const MyTasks = () => {
 
   useEffect(() => {
     let alive = true;
-    attempt(async () => (await api.get("/conversations/tasks/mine")).data).then(
-      (data) => alive && setTasks(data || []),
-    );
+    dispatch(fetchMyTasks()).then((data) => alive && setTasks(data || []));
     return () => {
       alive = false;
     };
-  }, []);
+  }, [dispatch]);
 
   const toggle = async (task) => {
     const done = !task.done;

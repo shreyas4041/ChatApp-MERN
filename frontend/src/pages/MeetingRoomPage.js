@@ -4,7 +4,6 @@ import { useDispatch, useSelector } from "react-redux";
 import { toast } from "react-toastify";
 import {
   ArrowLeft,
-  Check,
   CircleDot,
   Copy,
   Hand,
@@ -17,26 +16,23 @@ import {
   PhoneOff,
   PictureInPicture2,
   ScreenShare,
-  SendHorizontal,
-  Shield,
   SlidersHorizontal,
   Smile,
   Sparkles,
   Square,
-  UserX,
   Users,
   Video,
   VideoOff,
-  X,
 } from "lucide-react";
 import useMeetingRoom from "../hooks/useMeetingRoom";
 import { BACKGROUND_PRESETS } from "../utils/backgroundBlur";
 import useActiveSpeaker from "../hooks/useActiveSpeaker";
 import { endMeeting, fetchMeetingSfuToken, getMeetingByCode } from "../redux/actions/meetingActions";
-import { Alert, Avatar, Button, Chip, Drawer, IconButton, Popover, Spinner, Tabs, cn } from "../components/ui";
-import { BrandMark } from "../components/layout/BrandLogo";
+import { Alert, Avatar, Button, Chip, Drawer, Popover, Spinner, cn } from "../components/ui";
 import DevicePickerModal from "../components/Call/DevicePickerModal";
 import NetworkWarning from "../components/Call/NetworkWarning";
+import MeetingNotice from "../components/Meeting/MeetingNotice";
+import MeetingSidebar from "../components/Meeting/MeetingSidebar";
 import Whiteboard from "../components/Meeting/Whiteboard";
 import useNetworkQuality from "../hooks/useNetworkQuality";
 import { useTranslation } from "../i18n";
@@ -190,9 +186,6 @@ const MeetingRoomPage = () => {
   const [lookupError, setLookupError] = useState("");
   const [panelOpen, setPanelOpen] = useState(false);
   const [panelTab, setPanelTab] = useState("people");
-  const [chatText, setChatText] = useState("");
-  const [pollQuestion, setPollQuestion] = useState("");
-  const [pollOptions, setPollOptions] = useState(["", ""]);
   const [reactionAnchor, setReactionAnchor] = useState(null);
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [speakerId, setSpeakerId] = useState("");
@@ -298,27 +291,32 @@ const MeetingRoomPage = () => {
   );
   const activeSpeakerId = useActiveSpeaker(speakerStreams);
 
-  const Notice = ({ title, text, tone }) => (
-    <div className="app-viewport grid place-items-center bg-canvas p-6">
-      <div className="w-full max-w-md rounded-3xl border border-line bg-surface p-8 text-center shadow-soft">
-        <BrandMark size={44} className="mx-auto mb-5" />
-        <h1 className="mb-2 text-xl font-bold text-ink">{title}</h1>
-        <p className={cn("mb-6 text-sm", tone === "error" ? "text-danger" : "text-muted")}>{text}</p>
-        <Button fullWidth onClick={() => navigate("/meetings")}>
-          {t("room.back")}
-        </Button>
-      </div>
-    </div>
+  const renderNotice = (title, text, tone, summary = null) => (
+    <MeetingNotice
+      title={title}
+      text={text}
+      tone={tone}
+      summary={summary}
+      backLabel={t("room.back")}
+      onBack={() => navigate("/meetings")}
+    />
   );
 
-  if (lookupError) return <Notice title={t("room.cantOpen")} text={lookupError} tone="error" />;
-  if (phase === "ended") return <Notice title={t("room.endedTitle")} text="The host ended this meeting for everyone." />;
-  if (phase === "kicked") return <Notice title={t("room.removed")} text="The host removed you from this meeting." tone="error" />;
-  if (phase === "rejected") return <Notice title={t("room.declined")} text="The host declined your request to join." tone="error" />;
+  if (lookupError) return renderNotice(t("room.cantOpen"), lookupError, "error");
+  if (phase === "ended") {
+    return renderNotice(
+      t("room.endedTitle"),
+      "The host ended this meeting for everyone.",
+      undefined,
+      room.endSummary,
+    );
+  }
+  if (phase === "kicked") return renderNotice(t("room.removed"), "The host removed you from this meeting.", "error");
+  if (phase === "rejected") return renderNotice(t("room.declined"), "The host declined your request to join.", "error");
   if (phase === "disconnected")
-    return <Notice title={t("room.connectionLost")} text="You were disconnected from the meeting. Rejoin to continue." tone="error" />;
+    return renderNotice(t("room.connectionLost"), "You were disconnected from the meeting. Rejoin to continue.", "error");
   if (phase === "replaced")
-    return <Notice title={t("room.otherTab")} text="This meeting is now open in your other window or device." />;
+    return renderNotice(t("room.otherTab"), "This meeting is now open in your other window or device.");
 
   if (!meeting) {
     return (
@@ -447,237 +445,19 @@ const MeetingRoomPage = () => {
   // With the whiteboard or a shared screen up, everyone else goes to the side.
   const others = boardOpen ? tiles : sharer ? tiles.filter((t) => t.id !== sharer.id) : [];
 
-  const sendMeetingChat = (e) => {
-    e.preventDefault();
-    if (!chatText.trim()) return;
-    room.sendChat(chatText);
-    setChatText("");
-  };
-
   const sideDrawer = (
-    <div className="flex h-full flex-col bg-surface">
-      <div className="safe-top flex items-center justify-between border-b border-line px-4 py-3">
-        <Tabs
-          value={panelTab}
-          onChange={setPanelTab}
-          tabs={[
-            { value: "people", label: `People (${count})` },
-            { value: "chat", label: t("room.chat"), count: room.chatMessages.length || undefined },
-            { value: "polls", label: "Polls", count: room.polls.length || undefined },
-          ]}
-        />
-        <IconButton size="sm" label={t("room.close")} onClick={() => setPanelOpen(false)}>
-          <X size={18} />
-        </IconButton>
-      </div>
-
-      {panelTab === "people" ? (
-        <>
-          <div className="scroll-thin min-h-0 flex-1 overflow-y-auto p-3">
-            {room.isHost && (
-              <div className="mb-4 space-y-2 rounded-2xl border border-line bg-elevated/60 p-3">
-                <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-accent">
-                  <Shield size={13} /> {t("room.hostControls")}
-                </p>
-                <label className="flex cursor-pointer items-center justify-between text-xs text-ink">
-                  <span>{t("room.waitingRoom")}</span>
-                  <input
-                    type="checkbox"
-                    checked={room.waitingRoomEnabled}
-                    onChange={(e) => room.toggleWaitingRoom(e.target.checked)}
-                    className="h-4 w-4 rounded border-line text-accent"
-                  />
-                </label>
-                <Button size="sm" variant="soft" fullWidth onClick={room.muteAll}>
-                  {t("room.muteAll")}
-                </Button>
-              </div>
-            )}
-
-            {room.isHost && room.waitingList.length > 0 && (
-              <div className="mb-4 space-y-2 rounded-2xl border border-warn/40 bg-warn/10 p-3">
-                <p className="text-xs font-semibold text-ink">
-                  {t("room.waitingRoom")} ({room.waitingList.length})
-                </p>
-                {room.waitingList.map((w) => (
-                  <div key={w.userId} className="flex items-center justify-between gap-2 text-xs">
-                    <span className="truncate font-medium text-ink">{nameOf(w.user)}</span>
-                    <div className="flex gap-1">
-                      <IconButton size="sm" tone="accent" label={t("room.admit")} onClick={() => room.admitGuest(w.userId)}>
-                        <Check size={14} />
-                      </IconButton>
-                      <IconButton size="sm" tone="danger" label={t("room.decline")} onClick={() => room.rejectGuest(w.userId)}>
-                        <X size={14} />
-                      </IconButton>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <ul>
-              {tiles.map((tile) => (
-                <li key={tile.id} className="flex items-center gap-2.5 rounded-2xl px-2 py-2">
-                  <Avatar src={tile.user?.avatar} name={nameOf(tile.user)} size={36} />
-                  <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">
-                    {tile.isSelf ? `${nameOf(tile.user)} (${t("room.youLower")})` : nameOf(tile.user)}
-                    {meeting.host?._id === tile.user?._id && <span className="ml-1.5 text-xs text-accent">{t("room.host")}</span>}
-                  </span>
-                  {tile.media.handRaised && <Hand size={15} className="text-warn" />}
-                  {tile.media.muted ? <MicOff size={15} className="text-danger" /> : <Mic size={15} className="text-muted" />}
-                  {room.isHost && !tile.isSelf && (
-                    <>
-                      <IconButton
-                        size="sm"
-                        label={t("room.muteParticipant")}
-                        onClick={() => room.muteParticipant(tile.id)}
-                      >
-                        <MicOff size={14} />
-                      </IconButton>
-                      <IconButton
-                        size="sm"
-                        tone="danger"
-                        label={t("room.removeParticipant")}
-                        onClick={() => room.kickParticipant(tile.id)}
-                      >
-                        <UserX size={14} />
-                      </IconButton>
-                    </>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </div>
-          <div className="safe-bottom border-t border-line p-4">
-            <Button fullWidth variant="soft" startIcon={<Copy size={16} />} onClick={() => copyLink(code, t)}>
-              {t("room.copyInvite")}
-            </Button>
-          </div>
-        </>
-      ) : panelTab === "polls" ? (
-        <div className="scroll-thin flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const opts = pollOptions.map((o) => o.trim()).filter(Boolean);
-              if (!pollQuestion.trim() || opts.length < 2) return;
-              room.createMeetingPoll(pollQuestion.trim(), opts);
-              setPollQuestion("");
-              setPollOptions(["", ""]);
-            }}
-            className="space-y-2 rounded-2xl border border-line bg-elevated/60 p-3"
-          >
-            <p className="text-xs font-semibold text-ink">Launch live poll</p>
-            <input
-              value={pollQuestion}
-              onChange={(e) => setPollQuestion(e.target.value)}
-              placeholder="Ask a question..."
-              className="h-9 w-full rounded-xl bg-surface px-3 text-xs text-ink outline-none ring-1 ring-line focus:ring-accent"
-            />
-            {pollOptions.map((opt, idx) => (
-              <input
-                key={idx}
-                value={opt}
-                onChange={(e) =>
-                  setPollOptions((prev) => prev.map((v, i) => (i === idx ? e.target.value : v)))
-                }
-                placeholder={`Option ${idx + 1}`}
-                className="h-8 w-full rounded-xl bg-surface px-3 text-xs text-ink outline-none ring-1 ring-line focus:ring-accent"
-              />
-            ))}
-            <div className="flex items-center justify-between gap-2 pt-1">
-              {pollOptions.length < 4 && (
-                <button
-                  type="button"
-                  onClick={() => setPollOptions((p) => [...p, ""])}
-                  className="text-xs font-medium text-accent hover:underline"
-                >
-                  + Add option
-                </button>
-              )}
-              <Button type="submit" size="sm" className="ml-auto">
-                Create poll
-              </Button>
-            </div>
-          </form>
-
-          {room.polls.length === 0 ? (
-            <p className="py-6 text-center text-xs text-muted">No polls yet. Launch one above.</p>
-          ) : (
-            room.polls.map((poll) => {
-              const totalVotes = poll.options.reduce((sum, o) => sum + o.votes.length, 0);
-              return (
-                <div key={poll.id} className="space-y-2 rounded-2xl border border-line bg-elevated/40 p-3">
-                  <p className="text-xs font-semibold text-ink">{poll.question}</p>
-                  <div className="space-y-1.5">
-                    {poll.options.map((opt, idx) => {
-                      const pct = totalVotes ? Math.round((opt.votes.length / totalVotes) * 100) : 0;
-                      const voted = opt.votes.includes(room.self?._id);
-                      return (
-                        <button
-                          key={idx}
-                          type="button"
-                          onClick={() => room.voteMeetingPoll(poll.id, idx)}
-                          className={cn(
-                            "relative w-full overflow-hidden rounded-xl border px-3 py-1.5 text-left text-xs transition",
-                            voted ? "border-accent bg-accent/10" : "border-line bg-surface hover:border-accent/60",
-                          )}
-                        >
-                          <div
-                            className="absolute inset-y-0 left-0 bg-accent/20 transition-all"
-                            style={{ width: `${pct}%` }}
-                          />
-                          <div className="relative flex items-center justify-between gap-2">
-                            <span className="truncate font-medium text-ink">{opt.text}</span>
-                            <span className="shrink-0 text-[11px] text-muted">
-                              {opt.votes.length} ({pct}%)
-                            </span>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <p className="text-[10px] text-muted">
-                    By @{poll.createdBy} · {totalVotes} {totalVotes === 1 ? "vote" : "votes"}
-                  </p>
-                </div>
-              );
-            })
-          )}
-        </div>
-      ) : (
-        <>
-          <div className="scroll-thin min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3">
-            {room.chatMessages.length === 0 ? (
-              <p className="py-12 text-center text-xs text-muted">{t("room.noChat")}</p>
-            ) : (
-              room.chatMessages.map((msg) => (
-                <div key={msg.id} className="rounded-2xl bg-elevated px-3 py-2 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-accent">@{msg.user?.username}</span>
-                    <span className="text-[10px] text-muted">
-                      {new Date(msg.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                    </span>
-                  </div>
-                  <p className="mt-1 whitespace-pre-wrap text-ink">{msg.text}</p>
-                </div>
-              ))
-            )}
-          </div>
-          <form onSubmit={sendMeetingChat} className="safe-bottom flex gap-2 border-t border-line p-3">
-            <input
-              value={chatText}
-              onChange={(e) => setChatText(e.target.value)}
-              placeholder={t("room.chatPlaceholder")}
-              className="h-10 min-w-0 flex-1 rounded-xl bg-elevated px-3 text-sm text-ink outline-none placeholder:text-faint"
-            />
-            <IconButton type="submit" tone="solid" label={t("room.send")} disabled={!chatText.trim()}>
-              <SendHorizontal size={17} />
-            </IconButton>
-          </form>
-        </>
-      )}
-    </div>
+    <MeetingSidebar
+      panelTab={panelTab}
+      setPanelTab={setPanelTab}
+      onClose={() => setPanelOpen(false)}
+      count={count}
+      room={room}
+      meeting={meeting}
+      tiles={tiles}
+      code={code}
+      onCopyInvite={copyLink}
+      t={t}
+    />
   );
 
   return (
@@ -811,6 +591,26 @@ const MeetingRoomPage = () => {
                 {preset.label}
               </button>
             ))}
+            <label
+              className={cn(
+                "cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-medium transition",
+                room.backgroundMode === "custom"
+                  ? "bg-accent text-on-accent"
+                  : "bg-elevated text-muted hover:text-ink",
+              )}
+            >
+              Custom image
+              <input
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) room.applyCustomBackground(file);
+                  e.target.value = "";
+                }}
+              />
+            </label>
           </div>
         )}
         <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-center gap-2 sm:gap-2.5">

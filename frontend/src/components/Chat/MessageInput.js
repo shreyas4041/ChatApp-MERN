@@ -23,8 +23,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import api from "../../api";
-import { saveConversationDraft } from "../../redux/actions/chatActions";
+import { saveConversationDraft, searchGifs } from "../../redux/actions/chatActions";
 import { DRAFT_DISCARDED, loadLocalDraft, saveLocalDraft } from "../../utils/drafts";
 import { IconButton, Menu, MenuItem, Popover, Tabs, cn } from "../ui";
 import VoicePlayer from "./VoicePlayer";
@@ -351,13 +350,12 @@ const MessageInput = React.forwardRef(({
   useEffect(() => {
     if (!emojiAnchor || pickerTab === "emoji") return;
     const timer = setTimeout(() => {
-      api
-        .get(`/messages/gifs?q=${encodeURIComponent(gifQuery)}`)
-        .then(({ data }) => setGifData(data || { gifs: [], stickers: [] }))
+      dispatch(searchGifs(gifQuery))
+        .then((data) => setGifData(data || { gifs: [], stickers: [] }))
         .catch(() => {});
     }, 180);
     return () => clearTimeout(timer);
-  }, [emojiAnchor, pickerTab, gifQuery]);
+  }, [dispatch, emojiAnchor, pickerTab, gifQuery]);
 
   const mentionCandidates = useMentionCandidates(mentionQuery, conversation);
 

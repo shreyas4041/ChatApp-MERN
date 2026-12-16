@@ -154,3 +154,28 @@ export const saveRecordingTranscript = (id, transcript) => async () => {
     return null;
   }
 };
+
+export const startOrJoinGroupMeeting = (conversationId, callType = "video") => async () => {
+  const { data } = await api.post(`/meetings/group/${conversationId}`, { callType });
+  return data;
+};
+
+export const postMeetingChatMessage = (code, text) => async () => {
+  const { data } = await api.post(`/meetings/${encodeURIComponent(code)}/chat`, { text });
+  return data;
+};
+
+export const fetchMeetingChats = () => async () => {
+  const { data } = await api.get("/meetings/chats");
+  return data;
+};
+
+export const fetchMeetingChat = (code) => async () => {
+  const { data } = await api.get(`/meetings/${encodeURIComponent(code)}/chat`);
+  return data;
+};
+
+export const fetchActiveGroupMeeting = (conversationId) => async () => {
+  const { data } = await api.get(`/meetings/group/${conversationId}/active`);
+  return data || null;
+};

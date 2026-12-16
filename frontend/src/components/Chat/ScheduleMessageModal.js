@@ -1,7 +1,12 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
+import { useDispatch } from "react-redux";
 import { Clock, Trash2 } from "lucide-react";
 import { toast } from "react-toastify";
-import api from "../../api";
+import {
+  cancelScheduledMessage,
+  createScheduledMessage,
+  fetchScheduledMessages,
+} from "../../redux/actions/chatActions";
 import { Alert, Button, Input, Modal, Textarea } from "../ui";
 
 const toLocalDatetimeInput = (date) => {
@@ -10,21 +15,22 @@ const toLocalDatetimeInput = (date) => {
 };
 
 const ScheduleMessageModal = ({ open, onClose, conversationId, initialText = "", replyTo = null, onScheduled }) => {
+  const dispatch = useDispatch();
   const [content, setContent] = useState(initialText);
   const [when, setWhen] = useState(() => toLocalDatetimeInput(new Date(Date.now() + 3600 * 1000)));
   const [pending, setPending] = useState([]);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const loadPending = async () => {
+  const loadPending = useCallback(async () => {
     if (!conversationId) return;
     try {
-      const { data } = await api.get(`/messages/scheduled?conversationId=${conversationId}`);
+      const data = await dispatch(fetchScheduledMessages(conversationId));
       setPending(data || []);
     } catch {
       /* ignore */
     }
-  };
+  }, [conversationId, dispatch]);
 
   useEffect(() => {
     if (open) {
@@ -33,8 +39,7 @@ const ScheduleMessageModal = ({ open, onClose, conversationId, initialText = "",
       setError("");
       loadPending();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, conversationId, initialText]);
+  }, [open, conversationId, initialText, loadPending]);
 
   const setPreset = (minutes) => {
     setWhen(toLocalDatetimeInput(new Date(Date.now() + minutes * 60 * 1000)));
@@ -46,12 +51,14 @@ const ScheduleMessageModal = ({ open, onClose, conversationId, initialText = "",
     setSubmitting(true);
     setError("");
     try {
-      await api.post("/messages/scheduled", {
-        conversationId,
-        content: content.trim(),
-        scheduledFor: new Date(when).toISOString(),
-        replyTo: replyTo?._id,
-      });
+      await dispatch(
+        createScheduledMessage({
+          conversationId,
+          content: content.trim(),
+          scheduledFor: new Date(when).toISOString(),
+          replyTo: replyTo?._id,
+        }),
+      );
       toast.success("Message scheduled!");
       onScheduled?.();
       loadPending();
@@ -65,7 +72,7 @@ const ScheduleMessageModal = ({ open, onClose, conversationId, initialText = "",
   };
 
   const cancelItem = async (id) => {
-    await api.delete(`/messages/scheduled/${id}`);
+    await dispatch(cancelScheduledMessage(id));
     toast.info("Scheduled message cancelled.");
     loadPending();
   };

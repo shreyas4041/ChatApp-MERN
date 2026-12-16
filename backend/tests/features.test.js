@@ -671,4 +671,34 @@ test("new features", async (t) => {
     const people = await ok("/users", { token: ben.token });
     assert.ok(!(people.users || people).some((u) => u.firstName === "Deleted"));
   });
+
+  await t.test("message read info and live meeting polls + end summary", async () => {
+    const { ben, cat } = users;
+    const dm = await ok("/conversations", { method: "POST", token: ben.token, body: { userId: cat.id } });
+    const msg = await send("ben", dm._id, "Read check");
+    const infoBefore = await ok(`/messages/${msg._id}/info`, { token: ben.token });
+    assert.equal(infoBefore.readBy.length, 0);
+    assert.equal(infoBefore.unreadBy.length, 1);
+
+    const meeting = await ok("/meetings", { method: "POST", token: ben.token, body: { title: "Poll Sync" } });
+    const host = await connect(ben.token);
+    const guest = await connect(cat.token);
+    await emit(host, "meeting:join", { code: meeting.code });
+    await emit(guest, "meeting:join", { code: meeting.code });
+
+    const pollsPromise = next(guest, "meeting:polls");
+    host.emit("meeting:poll-create", { question: "Ship today?", options: ["Yes", "Tomorrow"] });
+    const { polls } = await pollsPromise;
+    assert.equal(polls.length, 1);
+
+    const votedPromise = next(host, "meeting:polls");
+    guest.emit("meeting:poll-vote", { pollId: polls[0].id, optionIndex: 0 });
+    const afterVote = await votedPromise;
+    assert.equal(afterVote.polls[0].options[0].votes.length, 1);
+
+    const ended = await ok(`/meetings/${meeting.code}/end`, { method: "POST", token: ben.token });
+    assert.equal(ended.summary.title, "Poll Sync");
+    assert.ok(ended.summary.durationMin >= 1);
+    assert.ok(ended.summary.attendeeCount >= 1);
+  });
 });

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { useSelector } from "react-redux";
+import { useDispatch, useSelector } from "react-redux";
 import { Navigate } from "react-router-dom";
 import { toast } from "react-toastify";
 import {
@@ -17,7 +17,22 @@ import {
   UserCheck,
   Users,
 } from "lucide-react";
-import api from "../api";
+import {
+  banAdminUser,
+  fetchAdminAudit,
+  fetchAdminEvents,
+  fetchAdminOverview,
+  fetchAdminReports,
+  fetchAdminUsers,
+  resolveAdminEvent,
+  resolveAdminReport,
+  resolveAllAdminEvents,
+  restoreAdminUser,
+  revokeAdminUserSessions,
+  setAdminUserRole,
+  suspendAdminUser,
+  warnAdminUser,
+} from "../redux/actions/adminActions";
 import { useTranslation } from "../i18n";
 import { getSocket } from "../services/socketService";
 import {
@@ -56,6 +71,7 @@ const StatCard = ({ label, value, tone = "default", sub }) => (
 
 const AdminPage = () => {
   const currentUser = useSelector((state) => state.auth.user);
+  const dispatch = useDispatch();
   const [tab, setTab] = useState("overview");
   const { t } = useTranslation();
   const [overview, setOverview] = useState(null);
@@ -76,37 +92,37 @@ const AdminPage = () => {
   const [reportAction, setReportAction] = useState("");
 
   const loadOverview = useCallback(async () => {
-    const { data } = await api.get("/admin/overview");
+    const data = await dispatch(fetchAdminOverview());
     setOverview(data);
-  }, []);
+  }, [dispatch]);
 
   const loadUsers = useCallback(async () => {
     const params = new URLSearchParams();
     if (userQuery.trim()) params.set("q", userQuery.trim());
     if (userStatus) params.set("status", userStatus);
-    const { data } = await api.get(`/admin/users?${params.toString()}`);
+    const data = await dispatch(fetchAdminUsers(params));
     setUsers(data.users || []);
-  }, [userQuery, userStatus]);
+  }, [dispatch, userQuery, userStatus]);
 
   const loadReports = useCallback(async () => {
     const params = new URLSearchParams();
     if (reportStatus) params.set("status", reportStatus);
-    const { data } = await api.get(`/admin/reports?${params.toString()}`);
+    const data = await dispatch(fetchAdminReports(params));
     setReports(data || []);
-  }, [reportStatus]);
+  }, [dispatch, reportStatus]);
 
   const loadEvents = useCallback(async () => {
     const params = new URLSearchParams();
     if (eventFilter.source) params.set("source", eventFilter.source);
     if (eventFilter.resolved) params.set("resolved", eventFilter.resolved);
-    const { data } = await api.get(`/admin/events?${params.toString()}`);
+    const data = await dispatch(fetchAdminEvents(params));
     setEvents(data || []);
-  }, [eventFilter]);
+  }, [dispatch, eventFilter]);
 
   const loadAudit = useCallback(async () => {
-    const { data } = await api.get("/admin/audit");
+    const data = await dispatch(fetchAdminAudit());
     setAuditLogs(data || []);
-  }, []);
+  }, [dispatch]);
 
   const refreshActiveTab = useCallback(async () => {
     setLoading(true);
@@ -156,25 +172,25 @@ const AdminPage = () => {
     try {
       const { kind, user, report, status } = actionModal;
       if (kind === "warn") {
-        await api.post(`/admin/users/${user._id}/warn`, { message: actionReason });
+        await dispatch(warnAdminUser(user._id, actionReason));
         toast.success(`Warning sent to @${user.username}`);
       } else if (kind === "suspend") {
-        await api.put(`/admin/users/${user._id}/suspend`, {
+        await dispatch(suspendAdminUser(user._id, {
           hours: Number(suspendHours) || 0,
           reason: actionReason,
-        });
+        }));
         toast.success(`Suspended @${user.username}`);
       } else if (kind === "ban") {
-        await api.put(`/admin/users/${user._id}/ban`, { reason: actionReason });
+        await dispatch(banAdminUser(user._id, actionReason));
         toast.success(`Banned @${user.username}`);
       } else if (kind === "report") {
-        await api.put(`/admin/reports/${report._id}`, {
+        await dispatch(resolveAdminReport(report._id, {
           status,
           resolutionNote: actionReason,
           action: reportAction || undefined,
           warnMessage: reportAction === "warn" ? actionReason || "Violation of community guidelines" : undefined,
           suspendHours: reportAction === "suspend" ? Number(suspendHours) || 24 : undefined,
-        });
+        }));
         toast.success(`Report marked ${status}`);
       }
       setActionModal(null);
@@ -187,31 +203,31 @@ const AdminPage = () => {
   };
 
   const restoreUser = async (userId) => {
-    await api.put(`/admin/users/${userId}/restore`);
+    await dispatch(restoreAdminUser(userId));
     toast.success("Account restored.");
     refreshActiveTab();
   };
 
   const toggleRole = async (user) => {
     const nextRole = user.role === "admin" ? "user" : "admin";
-    await api.put(`/admin/users/${user._id}/role`, { role: nextRole });
+    await dispatch(setAdminUserRole(user._id, nextRole));
     toast.success(`@${user.username} is now ${nextRole}`);
     refreshActiveTab();
   };
 
   const revokeSessions = async (user) => {
-    const { data } = await api.post(`/admin/users/${user._id}/revoke-sessions`);
+    const data = await dispatch(revokeAdminUserSessions(user._id));
     toast.info(`Signed out ${data.revokedSessions} session(s).`);
   };
 
   const resolveEvent = async (eventId, resolved) => {
-    await api.put(`/admin/events/${eventId}/resolve`, { resolved });
+    await dispatch(resolveAdminEvent(eventId, resolved));
     loadEvents();
     loadOverview();
   };
 
   const resolveAllEvents = async () => {
-    await api.post("/admin/events/resolve-all");
+    await dispatch(resolveAllAdminEvents());
     toast.success("All open logs marked resolved.");
     loadEvents();
     loadOverview();

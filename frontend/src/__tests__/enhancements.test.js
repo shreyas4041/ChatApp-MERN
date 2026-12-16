@@ -126,7 +126,11 @@ describe("anonymous poll", () => {
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root = createRoot(container);
-    const store = { getState: () => ({ auth: { user: { _id: "me" } } }), subscribe: () => () => {}, dispatch: jest.fn() };
+    const store = {
+      getState: () => ({ auth: { user: { _id: "me" } } }),
+      subscribe: () => () => {},
+      dispatch: jest.fn((a) => (typeof a === "function" ? a(jest.fn(), () => ({})) : a)),
+    };
     const message = {
       _id: "p1",
       poll: {

@@ -12,7 +12,7 @@ export const BACKGROUND_PRESETS = [
  * where the outer surroundings are blurred or replaced with a studio gradient
  * while keeping the center portrait sharp.
  */
-export function createBlurredVideoTrack(rawVideoTrack, mode = "blur") {
+export function createBlurredVideoTrack(rawVideoTrack, mode = "blur", customImageUrl = null) {
   const video = document.createElement("video");
   video.muted = true;
   video.playsInline = true;
@@ -33,15 +33,29 @@ export function createBlurredVideoTrack(rawVideoTrack, mode = "blur") {
   const maskCtx = maskCanvas.getContext("2d");
 
   const preset = BACKGROUND_PRESETS.find((p) => p.id === mode);
+  let customImg = null;
+  if (mode === "custom" && customImageUrl) {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      customImg = img;
+    };
+    img.src = customImageUrl;
+  }
   let stopped = false;
   let rafId = null;
 
   const drawFrame = () => {
     if (stopped) return;
     if (video.readyState >= 2) {
-      // 1. Draw blurred video or virtual gradient background
+      // 1. Draw custom image, blurred video, or virtual gradient background
       outCtx.save();
-      if (preset?.colors) {
+      if (mode === "custom" && customImg) {
+        const scale = Math.max(width / customImg.width, height / customImg.height);
+        const dw = customImg.width * scale;
+        const dh = customImg.height * scale;
+        outCtx.drawImage(customImg, (width - dw) / 2, (height - dh) / 2, dw, dh);
+      } else if (preset?.colors) {
         const bgGrad = outCtx.createLinearGradient(0, 0, width, height);
         bgGrad.addColorStop(0, preset.colors[0]);
         bgGrad.addColorStop(1, preset.colors[1]);

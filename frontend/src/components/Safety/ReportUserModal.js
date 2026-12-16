@@ -1,7 +1,8 @@
 import React, { useState } from "react";
+import { useDispatch } from "react-redux";
 import { Flag } from "lucide-react";
 import { toast } from "react-toastify";
-import api from "../../api";
+import { submitReport } from "../../redux/actions/userActions";
 import { Alert, Button, Modal, Select, Textarea } from "../ui";
 
 const REASONS = [
@@ -15,6 +16,7 @@ const REASONS = [
 ];
 
 const ReportUserModal = ({ open, onClose, reportedUser, conversationId, message }) => {
+  const dispatch = useDispatch();
   const [reason, setReason] = useState("spam");
   const [details, setDetails] = useState("");
   const [alsoBlocked, setAlsoBlocked] = useState(false);
@@ -27,15 +29,17 @@ const ReportUserModal = ({ open, onClose, reportedUser, conversationId, message 
     setSubmitting(true);
     setError("");
     try {
-      const res = await api.post("/reports", {
-        reportedUserId: reportedUser._id,
-        reason,
-        details: details.trim(),
-        conversationId,
-        messageId: message?._id,
-        alsoBlocked,
-      });
-      toast.success(res.data.message || "Report submitted.");
+      const data = await dispatch(
+        submitReport({
+          reportedUserId: reportedUser._id,
+          reason,
+          details: details.trim(),
+          conversationId,
+          messageId: message?._id,
+          alsoBlocked,
+        }),
+      );
+      toast.success(data.message || "Report submitted.");
       setDetails("");
       setAlsoBlocked(false);
       onClose();

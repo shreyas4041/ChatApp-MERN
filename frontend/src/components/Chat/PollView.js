@@ -1,8 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { Check } from "lucide-react";
-import api from "../../api";
-import { closePollAction, votePollAction } from "../../redux/actions/chatActions";
+import { closePollAction, fetchMyPollVote, votePollAction } from "../../redux/actions/chatActions";
 import { useTranslation } from "../../i18n";
 import { cn } from "../ui";
 
@@ -23,14 +22,13 @@ const PollView = ({ message, isOwnMessage, isAdmin }) => {
   useEffect(() => {
     if (!poll.anonymous) return undefined;
     let alive = true;
-    api
-      .get(`/messages/${message._id}/poll/my-vote`)
-      .then(({ data }) => alive && setMyVotes(data.myVotes || []))
+    Promise.resolve(dispatch(fetchMyPollVote(message._id)))
+      .then((votes) => alive && Array.isArray(votes) && setMyVotes(votes))
       .catch(() => {});
     return () => {
       alive = false;
     };
-  }, [message._id, poll.anonymous, counts]);
+  }, [dispatch, message._id, poll.anonymous, counts]);
 
   const votedFor = (option) =>
     poll.anonymous

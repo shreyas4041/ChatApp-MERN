@@ -1,8 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useDispatch } from "react-redux";
 import { Trash2 } from "lucide-react";
-import api from "../../api";
-import { saveConversationDraft } from "../../redux/actions/chatActions";
+import { fetchActiveDrafts, saveConversationDraft } from "../../redux/actions/chatActions";
 import { discardLocalDraft, draftOf } from "../../utils/drafts";
 import { SHOW_CHAT_EVENT } from "../../utils/chat";
 import { useTranslation } from "../../i18n";
@@ -18,14 +17,13 @@ const DraftsModal = ({ conversations, currentUserId, nameFor, onSelect, onClose 
 
   useEffect(() => {
     let cancelled = false;
-    api
-      .get("/conversations?archived=false")
-      .then(({ data }) => !cancelled && setAll(data))
-      .catch(() => { });
+    dispatch(fetchActiveDrafts())
+      .then((data) => !cancelled && setAll(data))
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [dispatch]);
 
   const drafts = (all || conversations)
     .map((conversation) => ({ conversation, text: draftOf(currentUserId, conversation) }))

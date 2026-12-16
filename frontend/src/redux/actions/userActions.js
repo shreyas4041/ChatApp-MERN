@@ -197,3 +197,18 @@ export const deleteMyAccount = (password) => async (dispatch) => {
   toast.success("Your account has been deleted.");
   return true;
 };
+
+export const submitReport = (payload) => async () => {
+  const { data } = await api.post("/reports", payload);
+  return data;
+};
+
+export const searchUsersByQuery = (query) => async () => {
+  const { data } = await api.get(`/users/search?query=${encodeURIComponent(query)}`);
+  return Array.isArray(data) ? data : [];
+};
+
+export const findUserByUsername = (username) => async () => {
+  const { data } = await api.get(`/users?search=${encodeURIComponent(username)}`);
+  return Array.isArray(data) ? data : [];
+};

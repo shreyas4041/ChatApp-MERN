@@ -117,3 +117,13 @@ export const logout = () => (dispatch, getState) => {
       .catch(() => {});
   }
 };
+
+export const requestPasswordReset = (identifier) => async () => {
+  const res = await api.post("/auth/forgot-password", { identifier: String(identifier || "").trim() });
+  return res.data;
+};
+
+export const confirmPasswordReset = (payload) => async () => {
+  const res = await api.post("/auth/reset-password", payload);
+  return res.data;
+};
