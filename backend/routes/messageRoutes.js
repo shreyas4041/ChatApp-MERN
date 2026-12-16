@@ -28,6 +28,7 @@ const {
   cancelReminder,
   translateMessage,
   saveMessageTranscript,
+  getMessageInfo,
 } = wrapController(messageController);
 const router = express.Router();
 
@@ -57,5 +58,6 @@ router.get("/:messageId/poll/my-vote", protect, getMyPollVote);
 router.post("/:messageId/poll/close", protect, messageMutationLimiter, closePoll);
 router.post("/:messageId/translate", protect, messageMutationLimiter, translateMessage);
 router.put("/:messageId/transcript", protect, messageMutationLimiter, saveMessageTranscript);
+router.get("/:messageId/info", protect, getMessageInfo);
 
 module.exports = router;

@@ -18,6 +18,7 @@ import {
   Users,
 } from "lucide-react";
 import api from "../api";
+import { useTranslation } from "../i18n";
 import { getSocket } from "../services/socketService";
 import {
   Avatar,
@@ -56,6 +57,7 @@ const StatCard = ({ label, value, tone = "default", sub }) => (
 const AdminPage = () => {
   const currentUser = useSelector((state) => state.auth.user);
   const [tab, setTab] = useState("overview");
+  const { t } = useTranslation();
   const [overview, setOverview] = useState(null);
   const [users, setUsers] = useState([]);
   const [userQuery, setUserQuery] = useState("");
@@ -219,8 +221,8 @@ const AdminPage = () => {
     <PageCard>
       <PageBody>
         <PageHeader
-          title="Admin console"
-          subtitle="Monitor errors, review reports, and manage user accounts."
+          title={t("admin.title")}
+          subtitle={t("admin.subtitle")}
           actions={
             <Button
               variant="outline"
@@ -229,7 +231,7 @@ const AdminPage = () => {
               onClick={refreshActiveTab}
               loading={loading}
             >
-              Refresh
+              {t("admin.refresh")}
             </Button>
           }
         />
@@ -239,11 +241,11 @@ const AdminPage = () => {
           value={tab}
           onChange={setTab}
           tabs={[
-            { value: "overview", label: "Overview" },
-            { value: "users", label: "Users", count: overview?.users?.total },
-            { value: "reports", label: "Reports", count: overview?.reports?.open },
-            { value: "events", label: "Errors & Logs", count: overview?.errors?.unresolved },
-            { value: "audit", label: "Audit Trail" },
+            { value: "overview", label: t("admin.tabOverview") },
+            { value: "users", label: t("admin.tabUsers"), count: overview?.users?.total },
+            { value: "reports", label: t("admin.tabReports"), count: overview?.reports?.open },
+            { value: "events", label: t("admin.tabEvents"), count: overview?.errors?.unresolved },
+            { value: "audit", label: t("admin.tabAudit") },
           ]}
         />
 
@@ -257,33 +259,33 @@ const AdminPage = () => {
               <div className="space-y-6">
                 <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
                   <StatCard
-                    label="Users"
+                    label={t("admin.tabUsers")}
                     value={overview.users.total}
                     sub={`${overview.users.online} online now`}
                     tone="accent"
                   />
                   <StatCard
-                    label="Restricted accounts"
+                    label={t("admin.restricted")}
                     value={overview.users.suspended + overview.users.banned}
                     sub={`${overview.users.suspended} suspended · ${overview.users.banned} banned`}
                   />
                   <StatCard
-                    label="Open reports"
+                    label={t("admin.openReports")}
                     value={overview.reports.open}
                     sub={`${overview.reports.total} total submitted`}
                     tone={overview.reports.open > 0 ? "danger" : "default"}
                   />
                   <StatCard
-                    label="Unresolved errors"
+                    label={t("admin.unresolvedErrors")}
                     value={overview.errors.unresolved}
                     sub="Server, client, socket & WebRTC"
                     tone={overview.errors.unresolved > 0 ? "danger" : "default"}
                   />
                 </div>
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                  <StatCard label="Conversations" value={overview.activity.conversations} />
-                  <StatCard label="Total messages" value={overview.activity.messages} />
-                  <StatCard label="Live meetings" value={overview.activity.liveMeetings} />
+                  <StatCard label={t("admin.conversations")} value={overview.activity.conversations} />
+                  <StatCard label={t("admin.totalMessages")} value={overview.activity.messages} />
+                  <StatCard label={t("admin.liveMeetings")} value={overview.activity.liveMeetings} />
                 </div>
               </div>
             )}

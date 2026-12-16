@@ -19,17 +19,17 @@ import {
 } from "../services/notificationClient";
 
 const SECTIONS = [
-  { value: "profile", label: "Profile", icon: User },
-  { value: "privacy", label: "Privacy & Alerts", icon: Shield },
-  { value: "appearance", label: "Appearance", icon: Palette },
-  { value: "devices", label: "Devices", icon: Laptop },
-  { value: "account", label: "Account", icon: Database },
+  { value: "profile", labelKey: "settings.secProfile", icon: User },
+  { value: "privacy", labelKey: "settings.secPrivacy", icon: Shield },
+  { value: "appearance", labelKey: "settings.secAppearance", icon: Palette },
+  { value: "devices", labelKey: "settings.secDevices", icon: Laptop },
+  { value: "account", labelKey: "settings.secAccount", icon: Database },
 ];
 
 const THEME_OPTIONS = [
-  { value: "light", label: "Light", icon: Sun },
-  { value: "dark", label: "Dark", icon: Moon },
-  { value: "system", label: "System", icon: Monitor },
+  { value: "light", labelKey: "settings.themeLight", icon: Sun },
+  { value: "dark", labelKey: "settings.themeDark", icon: Moon },
+  { value: "system", labelKey: "settings.themeSystem", icon: Monitor },
 ];
 
 // Swatch colours shown in the picker (the real values live in index.css).
@@ -233,7 +233,7 @@ const AppearanceTab = () => {
           "System" follows your device setting{preference === "system" ? ` (currently ${mode})` : ""}.
         </p>
         <div role="radiogroup" aria-label="Theme" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          {THEME_OPTIONS.map(({ value, label, icon: Icon }) => {
+          {THEME_OPTIONS.map(({ value, labelKey, icon: Icon }) => {
             const selected = preference === value;
             return (
               <button
@@ -247,7 +247,7 @@ const AppearanceTab = () => {
                 )}
               >
                 <Icon size={20} />
-                <span className="flex-1 font-semibold">{label}</span>
+                <span className="flex-1 font-semibold">{t(labelKey)}</span>
                 {selected && <Check size={18} />}
               </button>
             );
@@ -284,6 +284,7 @@ const AppearanceTab = () => {
 
 const PrivacyTab = () => {
   const dispatch = useDispatch();
+  const { t } = useTranslation();
   const user = useSelector((state) => state.auth.user);
   const [privacy, setPrivacy] = useState({
     showOnlineStatus: user?.privacy?.showOnlineStatus || "everyone",
@@ -417,7 +418,7 @@ const PrivacyTab = () => {
             </span>
             <div>
               <p className="font-semibold text-ink">
-                {alertsOn ? "Notifications enabled" : "Notifications off"}
+                {alertsOn ? t("settings.alertsOn") : t("settings.alertsOff")}
               </p>
               <p className="text-xs text-muted">
                 Browser permission: {typeof Notification !== "undefined" ? Notification.permission : "unavailable"}
@@ -425,7 +426,7 @@ const PrivacyTab = () => {
             </div>
           </div>
           <Button variant={alertsOn ? "outline" : "solid"} onClick={toggleAlerts}>
-            {alertsOn ? "Turn off" : "Enable"}
+            {alertsOn ? t("settings.turnOff") : t("settings.enable")}
           </Button>
         </div>
       </section>
@@ -453,7 +454,7 @@ const ProfileSettings = () => {
             aria-label="Settings sections"
             className="no-scrollbar flex gap-1 overflow-x-auto rounded-2xl bg-elevated p-1.5 md:w-52 md:shrink-0 md:flex-col"
           >
-            {SECTIONS.map(({ value, label, icon: Icon }) => (
+            {SECTIONS.map(({ value, labelKey, icon: Icon }) => (
               <button
                 key={value}
                 type="button"
@@ -465,7 +466,7 @@ const ProfileSettings = () => {
                 )}
               >
                 <Icon size={18} />
-                {label}
+                {t(labelKey)}
               </button>
             ))}
             <button
@@ -474,7 +475,7 @@ const ProfileSettings = () => {
               className="flex shrink-0 items-center gap-3 rounded-2xl px-4 py-3 text-sm font-semibold text-muted transition hover:text-ink"
             >
               <Ban size={18} />
-              Blocked people
+              {t("settings.blockedPeople")}
               <ChevronRight size={16} className="ml-auto hidden md:block" />
             </button>
             <button
@@ -486,7 +487,7 @@ const ProfileSettings = () => {
               className="flex shrink-0 items-center gap-3 rounded-2xl px-4 py-3 text-sm font-semibold text-danger transition hover:bg-danger/10"
             >
               <LogOut size={18} />
-              Log out
+              {t("nav.logout")}
             </button>
           </nav>
 

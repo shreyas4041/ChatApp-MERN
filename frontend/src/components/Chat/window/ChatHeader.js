@@ -25,8 +25,8 @@ const Presence = ({ other, t }) => (
       ? t("chat.online")
       : other.lastSeen
         ? t("chat.lastSeen", {
-            time: new Date(other.lastSeen).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-          })
+          time: new Date(other.lastSeen).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+        })
         : t("chat.offline")}
     {other.status?.text ? (
       <span className="text-muted">

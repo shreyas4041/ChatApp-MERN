@@ -217,6 +217,15 @@ exports.endMeeting = async (req, res) => {
   }
 
   await closeAttendance(code);
+  const startedAt = meeting.startedAt || meeting.createdAt || new Date();
+  const durationMin = Math.max(1, Math.round((Date.now() - new Date(startedAt).getTime()) / 60000));
+  const attendeeCount = Math.max((meeting.attendance || []).length, rooms.roomSize(code));
+  const summary = {
+    title: meeting.title || code,
+    durationMin,
+    attendeeCount,
+  };
+
   // A repeating meeting ends only this session and moves to its next date.
   const repeats = await rollRecurringMeeting(meeting);
   if (!repeats) {
@@ -225,12 +234,12 @@ exports.endMeeting = async (req, res) => {
     await meeting.save();
   }
 
-  getIo().to(rooms.roomName(code)).emit("meeting:ended", { code, reason: "ended-by-host" });
+  getIo().to(rooms.roomName(code)).emit("meeting:ended", { code, reason: "ended-by-host", summary });
   getIo().in(rooms.roomName(code)).socketsLeave(rooms.roomName(code));
   rooms.closeRoom(code);
   await announceHuddle(meeting);
 
-  res.json({ message: "Meeting ended", code, nextAt: repeats ? meeting.scheduledFor : null });
+  res.json({ message: "Meeting ended", code, nextAt: repeats ? meeting.scheduledFor : null, summary });
 };
 
 // POST /api/meetings/group/:conversationId  { callType?: "audio" | "video" }

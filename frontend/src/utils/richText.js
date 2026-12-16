@@ -1,6 +1,42 @@
-import React from "react";
+import React, { useState } from "react";
+import { Check, Copy } from "lucide-react";
 import { fileUrlOf } from "./chat";
 import { cn } from "../components/ui/cn";
+
+const CodeBlock = ({ raw }) => {
+  const [copied, setCopied] = useState(false);
+  const cleaned = raw.replace(/^\n|\n$/g, "");
+  const match = cleaned.match(/^([a-zA-Z0-9_+-]{1,20})\n([\s\S]*)$/);
+  const lang = match ? match[1] : "code";
+  const code = match ? match[2] : cleaned;
+
+  const copy = (e) => {
+    e.stopPropagation();
+    navigator.clipboard?.writeText(code).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    }).catch(() => { });
+  };
+
+  return (
+    <div className="my-1.5 overflow-hidden rounded-xl border border-line/70 bg-black/25 dark:bg-black/45">
+      <div className="flex items-center justify-between border-b border-white/10 px-3 py-1 text-[11px] text-muted">
+        <span className="font-mono uppercase tracking-wider">{lang}</span>
+        <button
+          type="button"
+          onClick={copy}
+          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-ink/80 transition hover:bg-white/10"
+        >
+          {copied ? <Check size={12} className="text-accent" /> : <Copy size={12} />}
+          {copied ? "Copied" : "Copy"}
+        </button>
+      </div>
+      <pre className="overflow-x-auto whitespace-pre p-2.5 font-mono text-[13px] leading-relaxed">
+        {code}
+      </pre>
+    </div>
+  );
+};
 
 // ```block```, `code`, links, @mentions, :custom_emoji:, **bold**, *bold*, _italic_, ~strike~
 const TOKENS = new RegExp(
@@ -43,14 +79,7 @@ export const renderRichText = (text = "", options = {}) => {
     key += 1;
 
     if (block !== undefined) {
-      nodes.push(
-        <pre
-          key={key}
-          className="my-1 overflow-x-auto whitespace-pre rounded-lg bg-black/20 p-2.5 font-mono text-[13px]"
-        >
-          {block.replace(/^\n|\n$/g, "")}
-        </pre>,
-      );
+      nodes.push(<CodeBlock key={key} raw={block} />);
     } else if (code !== undefined) {
       nodes.push(
         <code key={key} className="rounded bg-black/15 px-1 py-0.5 font-mono text-[0.9em]">

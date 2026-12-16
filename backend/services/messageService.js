@@ -252,7 +252,12 @@ const createAndBroadcastMessage = async ({ senderId, conversationId, fields }) =
     throw fail("You are not a member of this conversation.", 403);
   }
   if (conversation.archivedAt) throw fail("This channel is archived.", 403);
-  if (conversation.isGroupChat && conversation.onlyAdminsCanPost && !isGroupAdmin(conversation, senderId)) {
+  if (
+    conversation.isGroupChat &&
+    conversation.onlyAdminsCanPost &&
+    !isGroupAdmin(conversation, senderId) &&
+    !(conversation.isChannel && fields.threadRoot)
+  ) {
     throw fail(
       conversation.isChannel
         ? "Only channel admins can post in this channel."

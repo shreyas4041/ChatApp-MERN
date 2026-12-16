@@ -29,14 +29,14 @@ export const saveLocalDraft = (userId, conversationId, text, replyTo = null) => 
         text: text || "",
         replyTo: replyTo
           ? {
-              _id: replyTo._id,
-              content: replyTo.content,
-              type: replyTo.type,
-              fileName: replyTo.fileName,
-              sender: replyTo.sender
-                ? { _id: replyTo.sender._id, username: replyTo.sender.username }
-                : null,
-            }
+            _id: replyTo._id,
+            content: replyTo.content,
+            type: replyTo.type,
+            fileName: replyTo.fileName,
+            sender: replyTo.sender
+              ? { _id: replyTo.sender._id, username: replyTo.sender.username }
+              : null,
+          }
           : null,
       }),
     );

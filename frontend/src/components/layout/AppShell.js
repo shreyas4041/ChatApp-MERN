@@ -22,7 +22,7 @@ import NotificationList from "./NotificationList";
 import QuickSwitcher from "./QuickSwitcher";
 import { logout } from "../../redux/actions/authActions";
 import { toggleTheme } from "../../redux/actions/themeActions";
-import { useBreakpoints } from "../../hooks/useMediaQuery";
+import { useBreakpoints, default as useMediaQuery } from "../../hooks/useMediaQuery";
 import { useTranslation } from "../../i18n";
 import { promptInstallApp, subscribeInstallPrompt } from "../../utils/pwa";
 import { Avatar, Indicator, Menu, MenuDivider, MenuItem, cn } from "../ui";
@@ -35,20 +35,22 @@ const NAV_ITEMS = [
 ];
 
 // One entry of the dark side rail: icon over a small label.
-const RailItem = ({ label, icon: Icon, selected, badge, onClick }) => (
+const RailItem = ({ label, icon: Icon, selected, badge, compact, onClick }) => (
   <button
     type="button"
     onClick={onClick}
     aria-label={label}
     className={cn(
-      "flex w-[68px] flex-col items-center gap-1.5 rounded-2xl py-2.5 text-[11px] font-medium transition",
+      "flex w-[64px] flex-col items-center rounded-xl transition",
+      compact ? "gap-0.5 py-1.5 text-[10px]" : "gap-1 py-2 text-[11px]",
+      "font-medium",
       selected ? "bg-white/10 text-white" : "text-white/45 hover:bg-white/5 hover:text-white/80",
     )}
   >
     <Indicator count={badge}>
-      <Icon size={20} strokeWidth={selected ? 2.4 : 2} />
+      <Icon size={compact ? 17 : 20} strokeWidth={selected ? 2.4 : 2} />
     </Indicator>
-    {label}
+    <span className="max-w-full truncate px-1">{label}</span>
   </button>
 );
 
@@ -59,6 +61,7 @@ const AppShell = () => {
 
   // >= md (900px): vertical rail. Below: bottom tab bar.
   const { isSplit: isDesktop } = useBreakpoints();
+  const isShort = useMediaQuery("(max-height: 540px)");
 
   const { user } = useSelector((state) => state.auth);
   const themeMode = useSelector((state) => state.theme.mode);
@@ -167,9 +170,12 @@ const AppShell = () => {
         {isDesktop && (
           <nav
             aria-label="Main navigation"
-            className="no-scrollbar mr-1.5 flex w-[70px] shrink-0 flex-col items-center gap-1 overflow-y-auto rounded-2xl bg-frame py-3"
+            className={cn(
+              "no-scrollbar mr-1.5 flex w-[70px] shrink-0 flex-col items-center overflow-y-auto rounded-2xl bg-frame",
+              isShort ? "gap-0.5 py-1.5" : "gap-1 py-3",
+            )}
           >
-            <BrandMark size={40} className="mb-5" />
+            <BrandMark size={isShort ? 32 : 40} className={isShort ? "mb-1.5 shrink-0" : "mb-4 shrink-0"} />
 
             {NAV_ITEMS.map(({ labelKey, path, icon }) => (
               <RailItem
@@ -178,6 +184,7 @@ const AppShell = () => {
                 icon={icon}
                 badge={badgeFor(path)}
                 selected={activePath === path}
+                compact={isShort}
                 onClick={() => navigate(path)}
               />
             ))}
@@ -186,15 +193,17 @@ const AppShell = () => {
               icon={Bell}
               badge={unreadNotifications}
               selected={Boolean(notificationAnchor)}
+              compact={isShort}
               onClick={(e) => setNotificationAnchor(e.currentTarget)}
             />
 
-            <div className="my-2 h-px w-9 shrink-0 bg-white/10" />
+            <div className={cn("h-px w-9 shrink-0 bg-white/10", isShort ? "my-1" : "my-2")} />
 
             <RailItem
               label={t("nav.settings")}
               icon={Settings}
               selected={activePath === "/profile"}
+              compact={isShort}
               onClick={() => navigate("/profile")}
             />
             {user?.role === "admin" && (
@@ -202,18 +211,21 @@ const AppShell = () => {
                 label={t("nav.admin")}
                 icon={Shield}
                 selected={location.pathname.startsWith("/admin")}
+                compact={isShort}
                 onClick={() => navigate("/admin")}
               />
             )}
             <RailItem
               label={themeMode === "dark" ? "Light" : "Dark"}
               icon={themeMode === "dark" ? Sun : Moon}
+              compact={isShort}
               onClick={() => dispatch(toggleTheme())}
             />
             {canInstall && (
               <RailItem
                 label={t("pwa.install")}
                 icon={Download}
+                compact={isShort}
                 onClick={() => promptInstallApp()}
               />
             )}

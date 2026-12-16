@@ -260,27 +260,27 @@ const ConversationList = ({
     const isVoice = /^voice-message/.test(last.fileName || "");
     const Icon = isMedia
       ? {
-          image: ImageIcon,
-          video: Video,
-          audio: isVoice ? Mic : Music,
-          gif: Film,
-          sticker: Sparkles,
-          poll: BarChart2,
-          location: MapPin,
-          contact: UserIcon,
-        }[last.type] || Paperclip
+        image: ImageIcon,
+        video: Video,
+        audio: isVoice ? Mic : Music,
+        gif: Film,
+        sticker: Sparkles,
+        poll: BarChart2,
+        location: MapPin,
+        contact: UserIcon,
+      }[last.type] || Paperclip
       : null;
     const body = isMedia
       ? {
-          image: t("side.photo"),
-          video: t("side.video"),
-          audio: t(isVoice ? "side.voice" : "side.audio"),
-          gif: "GIF",
-          sticker: "Sticker",
-          poll: last.poll?.question || "Poll",
-          location: last.location?.label || "Location",
-          contact: last.sharedContact?.username || "Contact",
-        }[last.type] || t("side.file")
+        image: t("side.photo"),
+        video: t("side.video"),
+        audio: t(isVoice ? "side.voice" : "side.audio"),
+        gif: "GIF",
+        sticker: "Sticker",
+        poll: last.poll?.question || "Poll",
+        location: last.location?.label || "Location",
+        contact: last.sharedContact?.username || "Contact",
+      }[last.type] || t("side.file")
       : last.content || t("side.attachment");
     return { isDraft: false, who, icon: Icon, text: body };
   };
@@ -289,39 +289,39 @@ const ConversationList = ({
     <div className="flex h-full min-h-0 flex-col">
       <div className="safe-top px-3 pb-2 pt-3">
         <div className="mb-2 flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-1.5">
+          <div className="min-w-0 flex-1">
             <WorkspaceSwitcher />
-            <div className="flex rounded-lg bg-elevated p-0.5 text-[11px]">
-              {[
-                ["all", t("side.contextAll")],
-                ["personal", t("side.contextPersonal")],
-                ["workspace", t("side.contextWork")],
-              ].map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setContextFilter(key)}
-                  className={cn(
-                    "relative rounded-md px-2 py-0.5 font-medium transition-colors",
-                    contextFilter === key ? "text-ink" : "text-muted hover:text-ink",
-                  )}
-                >
-                  {contextFilter === key && (
-                    <motion.span
-                      layoutId="context-filter-pill"
-                      transition={SPRING_SNAPPY}
-                      className="absolute inset-0 rounded-md bg-surface shadow-sm"
-                      aria-hidden="true"
-                    />
-                  )}
-                  <span className="relative z-10">{label}</span>
-                </button>
-              ))}
-            </div>
           </div>
           <IconButton label={t("side.newMenu")} tone="accent" onClick={(e) => setNewAnchor(e.currentTarget)}>
             <Plus size={19} />
           </IconButton>
+        </div>
+        <div className="mb-2 grid grid-cols-3 rounded-lg bg-elevated p-0.5 text-[11px]">
+          {[
+            ["all", t("side.contextAll")],
+            ["personal", t("side.contextPersonal")],
+            ["workspace", t("side.contextWork")],
+          ].map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setContextFilter(key)}
+              className={cn(
+                "relative rounded-md px-2 py-1 font-medium transition-colors",
+                contextFilter === key ? "text-ink" : "text-muted hover:text-ink",
+              )}
+            >
+              {contextFilter === key && (
+                <motion.span
+                  layoutId="context-filter-pill"
+                  transition={SPRING_SNAPPY}
+                  className="absolute inset-0 rounded-md bg-surface shadow-sm"
+                  aria-hidden="true"
+                />
+              )}
+              <span className="relative z-10">{label}</span>
+            </button>
+          ))}
         </div>
         <Input
           placeholder={t("chat.searchPlaceholder")}
@@ -363,32 +363,34 @@ const ConversationList = ({
         </div>
       </div>
 
-      <StoriesStrip />
-      <button
-        type="button"
-        onClick={() => navigate("/activity")}
-        className="mx-2 mb-0.5 flex items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-[13px] font-semibold text-ink hover:bg-elevated/60"
-      >
-        <AtSign size={15} className="text-accent" /> {t("side.mentions")}
-      </button>
-      <button
-        type="button"
-        onClick={() => dispatch(openSavedMessages())}
-        className="mx-2 mb-0.5 flex items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-[13px] font-semibold text-ink hover:bg-elevated/60"
-      >
-        <Bookmark size={15} className="text-accent" /> {t("saved.open")}
-      </button>
-      <button
-        type="button"
-        onClick={() => setDialog("drafts")}
-        className="mx-2 mb-0.5 flex items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-[13px] font-semibold text-ink hover:bg-elevated/60"
-      >
-        <Pencil size={15} className="text-accent" />
-        <span className="flex-1">{t("side.drafts")}</span>
-        {draftCount > 0 && <span className="text-xs text-muted">{draftCount}</span>}
-      </button>
-
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+        <div className="-mx-2">
+          <StoriesStrip />
+        </div>
+        <button
+          type="button"
+          onClick={() => navigate("/activity")}
+          className="mb-0.5 flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-[13px] font-semibold text-ink hover:bg-elevated/60"
+        >
+          <AtSign size={15} className="text-accent" /> {t("side.mentions")}
+        </button>
+        <button
+          type="button"
+          onClick={() => dispatch(openSavedMessages())}
+          className="mb-0.5 flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-[13px] font-semibold text-ink hover:bg-elevated/60"
+        >
+          <Bookmark size={15} className="text-accent" /> {t("saved.open")}
+        </button>
+        <button
+          type="button"
+          onClick={() => setDialog("drafts")}
+          className="mb-1 flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-[13px] font-semibold text-ink hover:bg-elevated/60"
+        >
+          <Pencil size={15} className="text-accent" />
+          <span className="flex-1">{t("side.drafts")}</span>
+          {draftCount > 0 && <span className="text-xs text-muted">{draftCount}</span>}
+        </button>
+
         {loadingConversations && conversations.length === 0 ? (
           [...Array(6)].map((_, i) => <RowSkeleton key={i} />)
         ) : view === "meetings" ? (

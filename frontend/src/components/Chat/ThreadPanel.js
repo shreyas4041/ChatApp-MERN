@@ -119,7 +119,7 @@ const ThreadPanel = () => {
 
   const isAdmin = isAdminOf(conversation, currentUser._id);
   const archived = Boolean(conversation.archivedAt);
-  const adminsOnly = conversation.onlyAdminsCanPost && !isAdmin;
+  const adminsOnly = conversation.onlyAdminsCanPost && !isAdmin && !conversation.isChannel;
 
   const renderMessage = (message) => (
     <MessageItem

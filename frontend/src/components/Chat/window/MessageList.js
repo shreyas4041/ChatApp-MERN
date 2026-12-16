@@ -248,70 +248,70 @@ const MessageList = forwardRef(
           className={`scroll-thin min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-4 sm:px-6 wallpaper-${wallpaper}`}
         >
           <div className="mx-auto w-full max-w-4xl">
-          {loadingOlderMessages && (
-            <div className="py-1">
-              <MsgSkeleton />
-              <MsgSkeleton />
-            </div>
-          )}
-          {!loadingOlderMessages && (start > 0 || hasMoreOlderMessages) && messages.length > 0 && (
-            <div className="flex justify-center pb-3">
-              <Button size="sm" variant="ghost" onClick={loadOlder}>
-                {t("chat.loadOlder")}
-              </Button>
-            </div>
-          )}
+            {loadingOlderMessages && (
+              <div className="py-1">
+                <MsgSkeleton />
+                <MsgSkeleton />
+              </div>
+            )}
+            {!loadingOlderMessages && (start > 0 || hasMoreOlderMessages) && messages.length > 0 && (
+              <div className="flex justify-center pb-3">
+                <Button size="sm" variant="ghost" onClick={loadOlder}>
+                  {t("chat.loadOlder")}
+                </Button>
+              </div>
+            )}
 
-          {loadingMessages && messages.length === 0 ? (
-            <div className="py-2">
-              {[...Array(5)].map((_, i) => (
-                <MsgSkeleton key={i} />
-              ))}
-            </div>
-          ) : messages.length === 0 ? (
-            <p className="py-16 text-center text-muted">{t("chat.empty")}</p>
-          ) : (
-            messages.slice(start).map((message, i) => {
-              const previous = i > 0 ? messages[start + i - 1] : null;
-              const newDay =
-                !previous ||
-                new Date(previous.timestamp).toDateString() !== new Date(message.timestamp).toDateString();
-              const shown = startsNewGroup(message, previous)
-                ? message
-                : { ...message, showAvatar: false, showTimestamp: false };
-              return (
-                <React.Fragment key={message._id}>
-                  {newDay && <DateSeparator date={message.timestamp} t={t} />}
-                  {message._id === firstUnreadId && <UnreadDivider label={t("chat.newMessages")} />}
-                  <MessageItem
-                    message={shown}
-                    isOwnMessage={message.sender?._id === currentUser._id && !message.botName}
-                    isPinned={pinnedIds.has(String(message._id))}
-                    isAdmin={isGroupAdmin}
-                    highlighted={highlightedId === message._id}
-                    onReply={onReply}
-                    onJumpToMessage={jumpTo}
-                    onTogglePin={(id) => dispatch(togglePinMessage(conversation._id, id))}
-                    onShowReadBy={(m) => onOpen("readBy", { message: m })}
-                    onReportMessage={(m) => onOpen("report", { user: m.sender, message: m })}
-                    onMessageContact={(uid) => dispatch(accessOrCreateConversation(uid))}
-                    onOpenThread={(m) => dispatch(openThread(m._id, conversation._id))}
-                    onRemind={(m) => onOpen("remind", { message: m })}
-                    onMarkUnread={(m) => {
-                      setFirstUnreadId(m._id);
-                      dispatch(markUnreadFrom(conversation._id, m._id));
-                    }}
-                    onStartSelect={onStartSelect}
-                    selecting={selected !== null}
-                    selected={Boolean(selected?.some((m) => m._id === message._id))}
-                    onToggleSelect={onToggleSelect}
-                  />
-                </React.Fragment>
-              );
-            })
-          )}
-          <PendingMessages conversationId={conversation._id} />
-          <div ref={endRef} />
+            {loadingMessages && messages.length === 0 ? (
+              <div className="py-2">
+                {[...Array(5)].map((_, i) => (
+                  <MsgSkeleton key={i} />
+                ))}
+              </div>
+            ) : messages.length === 0 ? (
+              <p className="py-16 text-center text-muted">{t("chat.empty")}</p>
+            ) : (
+              messages.slice(start).map((message, i) => {
+                const previous = i > 0 ? messages[start + i - 1] : null;
+                const newDay =
+                  !previous ||
+                  new Date(previous.timestamp).toDateString() !== new Date(message.timestamp).toDateString();
+                const shown = startsNewGroup(message, previous)
+                  ? message
+                  : { ...message, showAvatar: false, showTimestamp: false };
+                return (
+                  <React.Fragment key={message._id}>
+                    {newDay && <DateSeparator date={message.timestamp} t={t} />}
+                    {message._id === firstUnreadId && <UnreadDivider label={t("chat.newMessages")} />}
+                    <MessageItem
+                      message={shown}
+                      isOwnMessage={message.sender?._id === currentUser._id && !message.botName}
+                      isPinned={pinnedIds.has(String(message._id))}
+                      isAdmin={isGroupAdmin}
+                      highlighted={highlightedId === message._id}
+                      onReply={onReply}
+                      onJumpToMessage={jumpTo}
+                      onTogglePin={(id) => dispatch(togglePinMessage(conversation._id, id))}
+                      onShowReadBy={(m) => onOpen("readBy", { message: m })}
+                      onReportMessage={(m) => onOpen("report", { user: m.sender, message: m })}
+                      onMessageContact={(uid) => dispatch(accessOrCreateConversation(uid))}
+                      onOpenThread={(m) => dispatch(openThread(m._id, conversation._id))}
+                      onRemind={(m) => onOpen("remind", { message: m })}
+                      onMarkUnread={(m) => {
+                        setFirstUnreadId(m._id);
+                        dispatch(markUnreadFrom(conversation._id, m._id));
+                      }}
+                      onStartSelect={onStartSelect}
+                      selecting={selected !== null}
+                      selected={Boolean(selected?.some((m) => m._id === message._id))}
+                      onToggleSelect={onToggleSelect}
+                    />
+                  </React.Fragment>
+                );
+              })
+            )}
+            <PendingMessages conversationId={conversation._id} />
+            <div ref={endRef} />
           </div>
         </div>
 

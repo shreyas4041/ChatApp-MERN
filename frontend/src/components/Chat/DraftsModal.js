@@ -21,7 +21,7 @@ const DraftsModal = ({ conversations, currentUserId, nameFor, onSelect, onClose 
     api
       .get("/conversations?archived=false")
       .then(({ data }) => !cancelled && setAll(data))
-      .catch(() => {});
+      .catch(() => { });
     return () => {
       cancelled = true;
     };

@@ -1,6 +1,6 @@
 /* eslint-disable no-restricted-globals */
-const CACHE_NAME = "vynora-shell-v2";
-const DATA_CACHE = "vynora-data-v2";
+const CACHE_NAME = "vynora-shell-v3";
+const DATA_CACHE = "vynora-data-v3";
 
 const SHELL_ASSETS = [
   "/",

@@ -4,6 +4,7 @@ import sidebarStrings from "./strings/sidebar";
 import messageStrings from "./strings/messages";
 import callStrings from "./strings/calls";
 import meetingStrings from "./strings/meetings";
+import pageStrings from "./strings/pages";
 
 export const SUPPORTED_LANGUAGES = [
   { code: "en", label: "English", nativeLabel: "English" },
@@ -113,6 +114,7 @@ const AREAS = [
   messageStrings,
   callStrings,
   meetingStrings,
+  pageStrings,
 ];
 
 const fromAreas = (index) =>

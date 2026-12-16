@@ -690,3 +690,52 @@ exports.saveMessageTranscript = async (req, res) => {
   });
   res.json({ _id: message._id, transcript });
 };
+
+// GET /api/messages/:messageId/info
+exports.getMessageInfo = async (req, res) => {
+  const { messageId } = req.params;
+  if (!isValidObjectId(messageId)) return res.status(400).json({ message: "Invalid message ID." });
+
+  const message = await Message.findById(messageId)
+    .populate("readBy", "username firstName lastName avatar")
+    .populate("readReceipts.user", "username firstName lastName avatar");
+  if (!message) return res.status(404).json({ message: "Message not found." });
+
+  const conversation = await Conversation.findOne({
+    _id: message.conversation,
+    members: req.user._id,
+  }).populate("members", "username firstName lastName avatar");
+  if (!conversation) return res.status(403).json({ message: "Not authorized." });
+
+  const receiptMap = new Map();
+  (message.readReceipts || []).forEach((r) => {
+    if (r.user?._id) receiptMap.set(String(r.user._id), r.readAt);
+  });
+
+  const senderId = String(message.sender);
+  const readByMap = new Map();
+  (message.readBy || []).forEach((u) => {
+    if (String(u._id) === senderId) return;
+    readByMap.set(String(u._id), {
+      _id: u._id,
+      username: u.username,
+      firstName: u.firstName,
+      lastName: u.lastName,
+      avatar: u.avatar,
+      readAt: receiptMap.get(String(u._id)) || null,
+    });
+  });
+
+  const readBy = [...readByMap.values()];
+  const unreadBy = (conversation.members || [])
+    .filter((m) => String(m._id) !== senderId && !readByMap.has(String(m._id)))
+    .map((m) => ({
+      _id: m._id,
+      username: m.username,
+      firstName: m.firstName,
+      lastName: m.lastName,
+      avatar: m.avatar,
+    }));
+
+  res.json({ messageId: message._id, readBy, unreadBy });
+};

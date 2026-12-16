@@ -2,9 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useDispatch } from "react-redux";
 import { toast } from "react-toastify";
 import { fetchIceServers } from "../redux/actions/callActions";
+import { fetchMeetingSfuToken } from "../redux/actions/meetingActions";
 import { getSocket } from "../services/socketService";
 import { createBlurredVideoTrack } from "../utils/backgroundBlur";
 import { createCallRecorder, uploadRecordingToVault } from "../utils/callRecorder";
+import { connectSfuRoom } from "../utils/livekitRoom";
 import { applyVideoLimits } from "../utils/meshVideo";
 
 const waitForSocket = () =>
@@ -40,6 +42,7 @@ export default function useMeetingRoom(code) {
   const [waitingList, setWaitingList] = useState([]);
   const [waitingRoomEnabled, setWaitingRoomEnabled] = useState(false);
   const [chatMessages, setChatMessages] = useState([]);
+  const [polls, setPolls] = useState([]);
   const [strokes, setStrokes] = useState([]);
   const [reactions, setReactions] = useState([]);
   const [self, setSelf] = useState(null);
@@ -49,13 +52,17 @@ export default function useMeetingRoom(code) {
   const [hasCamera, setHasCamera] = useState(false);
   const [hasMic, setHasMic] = useState(false);
   const [blurEnabled, setBlurEnabled] = useState(false);
+  const [backgroundMode, setBackgroundMode] = useState("blur");
   const [recording, setRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [selectedDevices, setSelectedDevices] = useState({ audioInput: "", videoInput: "" });
+  const [transportMode, setTransportMode] = useState("mesh");
 
   const [socket, setSocket] = useState(null);
   const socketRef = useRef(null);
   const peersRef = useRef(new Map());
+  const sfuRoomRef = useRef(null);
+  const sfuModeRef = useRef(false);
   const audioTrackRef = useRef(null);
   const cameraTrackRef = useRef(null);
   const blurredTrackRef = useRef(null);
@@ -108,6 +115,9 @@ export default function useMeetingRoom(code) {
     peersRef.current.forEach(({ videoSender }) => {
       videoSender?.replaceTrack(track || null).catch(() => {});
     });
+    if (track) {
+      sfuRoomRef.current?.replaceTrack("video", track).catch(() => {});
+    }
     tuneOutgoingVideo();
   }, [tuneOutgoingVideo]);
 
@@ -180,6 +190,26 @@ export default function useMeetingRoom(code) {
     publishMedia({ muted });
   }, [publishMedia]);
 
+  const applyBackgroundMode = useCallback(
+    (mode) => {
+      setBackgroundMode(mode);
+      if (!cameraTrackRef.current) {
+        toast.info("Turn on your camera first to use background effects.");
+        return;
+      }
+      blurStopRef.current?.();
+      const { track, stop } = createBlurredVideoTrack(cameraTrackRef.current, mode);
+      blurStopRef.current = stop;
+      blurredTrackRef.current = track;
+      setBlurEnabled(true);
+      if (!screenTrackRef.current && !mediaRef.current.cameraOff) {
+        replaceOutgoingVideo(track);
+      }
+      rebuildPreview();
+    },
+    [rebuildPreview, replaceOutgoingVideo],
+  );
+
   const toggleBackgroundBlur = useCallback(() => {
     if (blurEnabled) {
       blurStopRef.current?.();
@@ -192,20 +222,8 @@ export default function useMeetingRoom(code) {
       rebuildPreview();
       return;
     }
-
-    if (!cameraTrackRef.current) {
-      toast.info("Turn on your camera first to use background blur.");
-      return;
-    }
-    const { track, stop } = createBlurredVideoTrack(cameraTrackRef.current);
-    blurStopRef.current = stop;
-    blurredTrackRef.current = track;
-    setBlurEnabled(true);
-    if (!screenTrackRef.current && !mediaRef.current.cameraOff) {
-      replaceOutgoingVideo(track);
-    }
-    rebuildPreview();
-  }, [blurEnabled, rebuildPreview, replaceOutgoingVideo]);
+    applyBackgroundMode(backgroundMode);
+  }, [applyBackgroundMode, backgroundMode, blurEnabled, rebuildPreview, replaceOutgoingVideo]);
 
   const toggleCamera = useCallback(async () => {
     const turningOn = mediaRef.current.cameraOff;
@@ -282,6 +300,14 @@ export default function useMeetingRoom(code) {
     socketRef.current?.emit("meeting:reaction", { emoji });
   }, []);
 
+  const createMeetingPoll = useCallback((question, options) => {
+    socketRef.current?.emit("meeting:poll-create", { question, options });
+  }, []);
+
+  const voteMeetingPoll = useCallback((pollId, optionIndex) => {
+    socketRef.current?.emit("meeting:poll-vote", { pollId, optionIndex });
+  }, []);
+
   // Host controls
   const toggleWaitingRoom = useCallback((enabled) => {
     socketRef.current?.emit("meeting:toggle-waiting-room", { enabled });
@@ -319,6 +345,7 @@ export default function useMeetingRoom(code) {
         peersRef.current.forEach(({ audioSender }) => {
           audioSender?.replaceTrack(track).catch(() => {});
         });
+        sfuRoomRef.current?.replaceTrack("audio", track).catch(() => {});
         rebuildPreview();
       } catch {
         toast.error("Couldn't switch microphone.");
@@ -512,6 +539,10 @@ export default function useMeetingRoom(code) {
 
   const teardown = useCallback(() => {
     joinedRef.current = false;
+    sfuRoomRef.current?.disconnect();
+    sfuRoomRef.current = null;
+    sfuModeRef.current = false;
+    setTransportMode("mesh");
     peersRef.current.forEach(({ pc }) => pc.close());
     peersRef.current.clear();
     setParticipants({});
@@ -530,9 +561,16 @@ export default function useMeetingRoom(code) {
     try {
       const readySocket = await waitForSocket();
       socketRef.current = readySocket;
-      iceServersRef.current = await dispatch(fetchIceServers());
+      const [iceServers, sfuSession] = await Promise.all([
+        dispatch(fetchIceServers()),
+        dispatch(fetchMeetingSfuToken(code)),
+      ]);
+      iceServersRef.current = iceServers;
+      const useSfu = Boolean(sfuSession?.mode === "sfu" && sfuSession?.url && sfuSession?.token);
+      sfuModeRef.current = useSfu;
+      setTransportMode(useSfu ? "sfu" : "mesh");
 
-      readySocket.emit("meeting:join", { code, media: mediaRef.current }, (reply) => {
+      readySocket.emit("meeting:join", { code, media: mediaRef.current }, async (reply) => {
         if (!reply?.ok) {
           setError(reply?.error || "Could not join the meeting.");
           setPhase("error");
@@ -550,8 +588,30 @@ export default function useMeetingRoom(code) {
         setWaitingList(reply.waitingList || []);
         setWaitingRoomEnabled(Boolean(reply.meeting?.waitingRoomEnabled));
         setChatMessages(reply.chatLog || []);
+        setPolls(reply.polls || []);
         setStrokes(reply.whiteboard || []);
         setPhase("joined");
+
+        if (useSfu) {
+          reply.participants.forEach(({ userId, user, media }) => {
+            updateParticipant(userId, { user, media: media || DEFAULT_MEDIA });
+          });
+          try {
+            sfuRoomRef.current = await connectSfuRoom({
+              url: sfuSession.url,
+              token: sfuSession.token,
+              localAudioTrack: audioTrackRef.current,
+              localVideoTrack: screenTrackRef.current || activeCameraTrack(),
+              onRemoteStream: (userId, stream) => updateParticipant(userId, { stream }),
+              onRemoteRemoved: (userId) => removeParticipant(userId),
+            });
+            return;
+          } catch (sfuErr) {
+            console.warn("SFU connection failed, falling back to WebRTC mesh:", sfuErr?.message);
+            sfuModeRef.current = false;
+            setTransportMode("mesh");
+          }
+        }
 
         reply.participants.forEach(async ({ userId, user, media }) => {
           createPeer(userId, user, media, true);
@@ -566,7 +626,7 @@ export default function useMeetingRoom(code) {
       setError(err.message || "Could not join the meeting.");
       setPhase("error");
     }
-  }, [code, createPeer, sendOffer, dispatch]);
+  }, [code, createPeer, sendOffer, dispatch, removeParticipant, updateParticipant]);
 
   useEffect(() => {
     let cancelled = false;
@@ -587,7 +647,13 @@ export default function useMeetingRoom(code) {
   useEffect(() => {
     if (!socket) return undefined;
 
-    const onJoined = ({ userId, user, media }) => createPeer(userId, user, media, false);
+    const onJoined = ({ userId, user, media }) => {
+      if (sfuModeRef.current) {
+        updateParticipant(userId, { user, media: media || DEFAULT_MEDIA });
+      } else {
+        createPeer(userId, user, media, false);
+      }
+    };
     const onLeft = ({ userId }) => removeParticipant(userId);
     const onMedia = ({ userId, ...media }) => updateParticipant(userId, { media });
     const onEnded = () => {
@@ -648,8 +714,10 @@ export default function useMeetingRoom(code) {
     socket.on("meeting:reaction", onReaction);
     const onStroke = (stroke) => setStrokes((prev) => [...prev.slice(-499), stroke]);
     const onBoardClear = () => setStrokes([]);
+    const onPolls = ({ polls: next }) => setPolls(next || []);
     socket.on("meeting:board-stroke", onStroke);
     socket.on("meeting:board-clear", onBoardClear);
+    socket.on("meeting:polls", onPolls);
 
     return () => {
       socket.off("disconnect", onDisconnect);
@@ -669,6 +737,7 @@ export default function useMeetingRoom(code) {
       socket.off("meeting:reaction", onReaction);
       socket.off("meeting:board-stroke", onStroke);
       socket.off("meeting:board-clear", onBoardClear);
+      socket.off("meeting:polls", onPolls);
     };
   }, [socket, createPeer, handleSignal, join, publishMedia, removeParticipant, teardown, updateParticipant]);
 
@@ -705,6 +774,8 @@ export default function useMeetingRoom(code) {
     hasCamera,
     hasMic,
     blurEnabled,
+    backgroundMode,
+    applyBackgroundMode,
     recording,
     recordingSeconds,
     startLocalMedia,
@@ -718,6 +789,9 @@ export default function useMeetingRoom(code) {
     toggleRaiseHand,
     sendChat,
     sendReaction,
+    polls,
+    createMeetingPoll,
+    voteMeetingPoll,
     toggleWaitingRoom,
     admitGuest,
     rejectGuest,
@@ -732,5 +806,6 @@ export default function useMeetingRoom(code) {
     addStroke,
     clearBoard,
     getPeerConnections,
+    transportMode,
   };
 }

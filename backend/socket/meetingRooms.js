@@ -7,6 +7,8 @@ const waitingRooms = new Map();
 const admitted = new Map();
 // Shared whiteboard strokes: code -> Array<stroke>
 const whiteboards = new Map();
+// Live in-meeting polls: code -> Array<{ id, question, options: [{ text, votes: string[] }], createdBy }>
+const polls = new Map();
 
 const getRoom = (code) => rooms.get(code);
 const roomSize = (code) => rooms.get(code)?.size || 0;
@@ -62,11 +64,33 @@ const appendStroke = (code, stroke) => {
 const getWhiteboard = (code) => whiteboards.get(code) || [];
 const clearWhiteboard = (code) => whiteboards.set(code, []);
 
+const getPolls = (code) => polls.get(code) || [];
+const addPoll = (code, poll) => {
+  if (!polls.has(code)) polls.set(code, []);
+  const list = polls.get(code);
+  list.push(poll);
+  if (list.length > 50) list.shift();
+  return list;
+};
+const votePoll = (code, pollId, optionIndex, userId) => {
+  const list = polls.get(code);
+  if (!list) return null;
+  const poll = list.find((p) => p.id === pollId);
+  if (!poll || optionIndex < 0 || optionIndex >= poll.options.length) return null;
+  poll.options.forEach((opt, idx) => {
+    const has = opt.votes.includes(userId);
+    if (idx === optionIndex && !has) opt.votes.push(userId);
+    else if (idx !== optionIndex && has) opt.votes = opt.votes.filter((id) => id !== userId);
+  });
+  return list;
+};
+
 const closeRoom = (code) => {
   rooms.delete(code);
   waitingRooms.delete(code);
   admitted.delete(code);
   whiteboards.delete(code);
+  polls.delete(code);
 };
 
 const isUserInMeeting = (userId) => [...rooms.values()].some((room) => room.has(userId));
@@ -93,6 +117,9 @@ module.exports = {
   appendStroke,
   getWhiteboard,
   clearWhiteboard,
+  getPolls,
+  addPoll,
+  votePoll,
   closeRoom,
   listRooms,
   isUserInMeeting,

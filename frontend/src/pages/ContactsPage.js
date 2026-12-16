@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { formatDistanceToNowStrict } from "date-fns";
+import { useTranslation } from "../i18n";
 import {
   Ban,
   Check,
@@ -110,6 +111,7 @@ const ContactsPage = () => {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
+  const { t } = useTranslation();
 
   const currentUser = useSelector((s) => s.auth.user);
   const { friends, pendingRequests, sentRequests, blockedProfiles, blockedUsers, search, suggestions } =
@@ -216,7 +218,7 @@ const ContactsPage = () => {
       key={friend._id}
       person={friend}
       presence={friend.online ? "online" : "offline"}
-      note={statusLine(friend) || (friend.online ? "Online" : friend.lastSeen ? `Seen ${ago(friend.lastSeen)}` : "Offline")}
+      note={statusLine(friend) || (friend.online ? t("people.online") : friend.lastSeen ? t("people.seen", { time: ago(friend.lastSeen) }) : t("people.offline"))}
       corner={
         <IconButton
           size="sm"
@@ -228,7 +230,7 @@ const ContactsPage = () => {
       }
     >
       <Button size="sm" variant="soft" className="flex-1" startIcon={<MessageCircle size={15} />} onClick={() => startChat(friend)}>
-        Message
+        {t("people.message")}
       </Button>
       <IconButton size="sm" label="Voice call" className="border border-line !text-accent" onClick={() => call(friend, "audio")}>
         <Phone size={16} />
@@ -248,7 +250,7 @@ const ContactsPage = () => {
         startIcon={<Check size={15} />}
         onClick={() => run(request._id, acceptFriendRequest(request._id))}
       >
-        Accept
+        {t("people.accept")}
       </Button>
       <Button
         size="sm"
@@ -308,7 +310,7 @@ const ContactsPage = () => {
         )}
         {relation.type === "blocked" && (
           <Button size="sm" variant="outline" className="flex-1 bg-surface" onClick={() => dispatch(unblockUser(person._id))}>
-            Unblock
+            {t("people.unblock")}
           </Button>
         )}
       </PersonCard>
@@ -319,12 +321,12 @@ const ContactsPage = () => {
     <PageCard>
       <PageBody>
         <PageHeader
-          title="People"
-          subtitle={`${friends?.length || 0} friends · ${onlineCount} online`}
+          title={t("people.title")}
+          subtitle={t("people.subtitle", { friends: friends?.length || 0, online: onlineCount })}
           actions={
             tab !== "find" && (
               <Button startIcon={<UserPlus size={17} />} onClick={() => setTab("find")}>
-                Add friend
+                {t("people.addFriend")}
               </Button>
             )
           }
@@ -335,10 +337,10 @@ const ContactsPage = () => {
           value={tab}
           onChange={setTab}
           tabs={[
-            { value: "friends", label: "Friends", icon: <Users size={16} className="hidden sm:block" /> },
-            { value: "requests", label: "Requests", badge: received.length, icon: <Inbox size={16} className="hidden sm:block" /> },
-            { value: "find", label: "Find", icon: <Search size={16} className="hidden sm:block" /> },
-            { value: "blocked", label: "Blocked", icon: <Ban size={16} className="hidden sm:block" /> },
+            { value: "friends", label: t("people.tabFriends"), icon: <Users size={16} className="hidden sm:block" /> },
+            { value: "requests", label: t("people.tabRequests"), badge: received.length, icon: <Inbox size={16} className="hidden sm:block" /> },
+            { value: "find", label: t("people.tabFind"), icon: <Search size={16} className="hidden sm:block" /> },
+            { value: "blocked", label: t("people.tabBlocked"), icon: <Ban size={16} className="hidden sm:block" /> },
           ]}
         />
 

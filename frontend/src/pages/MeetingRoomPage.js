@@ -30,6 +30,7 @@ import {
   X,
 } from "lucide-react";
 import useMeetingRoom from "../hooks/useMeetingRoom";
+import { BACKGROUND_PRESETS } from "../utils/backgroundBlur";
 import useActiveSpeaker from "../hooks/useActiveSpeaker";
 import { endMeeting, fetchMeetingSfuToken, getMeetingByCode } from "../redux/actions/meetingActions";
 import { Alert, Avatar, Button, Chip, Drawer, IconButton, Popover, Spinner, Tabs, cn } from "../components/ui";
@@ -190,6 +191,8 @@ const MeetingRoomPage = () => {
   const [panelOpen, setPanelOpen] = useState(false);
   const [panelTab, setPanelTab] = useState("people");
   const [chatText, setChatText] = useState("");
+  const [pollQuestion, setPollQuestion] = useState("");
+  const [pollOptions, setPollOptions] = useState(["", ""]);
   const [reactionAnchor, setReactionAnchor] = useState(null);
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [speakerId, setSpeakerId] = useState("");
@@ -460,6 +463,7 @@ const MeetingRoomPage = () => {
           tabs={[
             { value: "people", label: `People (${count})` },
             { value: "chat", label: t("room.chat"), count: room.chatMessages.length || undefined },
+            { value: "polls", label: "Polls", count: room.polls.length || undefined },
           ]}
         />
         <IconButton size="sm" label={t("room.close")} onClick={() => setPanelOpen(false)}>
@@ -550,6 +554,97 @@ const MeetingRoomPage = () => {
             </Button>
           </div>
         </>
+      ) : panelTab === "polls" ? (
+        <div className="scroll-thin flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const opts = pollOptions.map((o) => o.trim()).filter(Boolean);
+              if (!pollQuestion.trim() || opts.length < 2) return;
+              room.createMeetingPoll(pollQuestion.trim(), opts);
+              setPollQuestion("");
+              setPollOptions(["", ""]);
+            }}
+            className="space-y-2 rounded-2xl border border-line bg-elevated/60 p-3"
+          >
+            <p className="text-xs font-semibold text-ink">Launch live poll</p>
+            <input
+              value={pollQuestion}
+              onChange={(e) => setPollQuestion(e.target.value)}
+              placeholder="Ask a question..."
+              className="h-9 w-full rounded-xl bg-surface px-3 text-xs text-ink outline-none ring-1 ring-line focus:ring-accent"
+            />
+            {pollOptions.map((opt, idx) => (
+              <input
+                key={idx}
+                value={opt}
+                onChange={(e) =>
+                  setPollOptions((prev) => prev.map((v, i) => (i === idx ? e.target.value : v)))
+                }
+                placeholder={`Option ${idx + 1}`}
+                className="h-8 w-full rounded-xl bg-surface px-3 text-xs text-ink outline-none ring-1 ring-line focus:ring-accent"
+              />
+            ))}
+            <div className="flex items-center justify-between gap-2 pt-1">
+              {pollOptions.length < 4 && (
+                <button
+                  type="button"
+                  onClick={() => setPollOptions((p) => [...p, ""])}
+                  className="text-xs font-medium text-accent hover:underline"
+                >
+                  + Add option
+                </button>
+              )}
+              <Button type="submit" size="sm" className="ml-auto">
+                Create poll
+              </Button>
+            </div>
+          </form>
+
+          {room.polls.length === 0 ? (
+            <p className="py-6 text-center text-xs text-muted">No polls yet. Launch one above.</p>
+          ) : (
+            room.polls.map((poll) => {
+              const totalVotes = poll.options.reduce((sum, o) => sum + o.votes.length, 0);
+              return (
+                <div key={poll.id} className="space-y-2 rounded-2xl border border-line bg-elevated/40 p-3">
+                  <p className="text-xs font-semibold text-ink">{poll.question}</p>
+                  <div className="space-y-1.5">
+                    {poll.options.map((opt, idx) => {
+                      const pct = totalVotes ? Math.round((opt.votes.length / totalVotes) * 100) : 0;
+                      const voted = opt.votes.includes(room.self?._id);
+                      return (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => room.voteMeetingPoll(poll.id, idx)}
+                          className={cn(
+                            "relative w-full overflow-hidden rounded-xl border px-3 py-1.5 text-left text-xs transition",
+                            voted ? "border-accent bg-accent/10" : "border-line bg-surface hover:border-accent/60",
+                          )}
+                        >
+                          <div
+                            className="absolute inset-y-0 left-0 bg-accent/20 transition-all"
+                            style={{ width: `${pct}%` }}
+                          />
+                          <div className="relative flex items-center justify-between gap-2">
+                            <span className="truncate font-medium text-ink">{opt.text}</span>
+                            <span className="shrink-0 text-[11px] text-muted">
+                              {opt.votes.length} ({pct}%)
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[10px] text-muted">
+                    By @{poll.createdBy} · {totalVotes} {totalVotes === 1 ? "vote" : "votes"}
+                  </p>
+                </div>
+              );
+            })
+          )}
+        </div>
       ) : (
         <>
           <div className="scroll-thin min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3">
@@ -699,6 +794,25 @@ const MeetingRoomPage = () => {
 
       {/* Controls */}
       <footer className="safe-bottom shrink-0 border-t border-line bg-surface/90 px-3 py-3 backdrop-blur">
+        {room.blurEnabled && !localMedia.cameraOff && (
+          <div className="mx-auto mb-2.5 flex max-w-3xl flex-wrap items-center justify-center gap-1.5">
+            {BACKGROUND_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => room.applyBackgroundMode(preset.id)}
+                className={cn(
+                  "rounded-full px-2.5 py-1 text-[11px] font-medium transition",
+                  room.backgroundMode === preset.id
+                    ? "bg-accent text-on-accent"
+                    : "bg-elevated text-muted hover:text-ink",
+                )}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-center gap-2 sm:gap-2.5">
           <ControlButton
             label={localMedia.muted ? t("room.unmute") : t("room.mute")}

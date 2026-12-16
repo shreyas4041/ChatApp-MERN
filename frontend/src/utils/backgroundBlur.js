@@ -1,9 +1,18 @@
+export const BACKGROUND_PRESETS = [
+  { id: "blur", label: "Blur", colors: null },
+  { id: "studio", label: "Studio", colors: ["#1e293b", "#0f172a"] },
+  { id: "emerald", label: "Emerald", colors: ["#064e3b", "#09090b"] },
+  { id: "ocean", label: "Ocean", colors: ["#0c4a6e", "#1e1b4b"] },
+  { id: "warm", label: "Warm", colors: ["#451a03", "#1c1917"] },
+];
+
 /**
- * Real-time portrait background blur processor using Canvas2D.
+ * Real-time portrait background blur & virtual background processor using Canvas2D.
  * Takes a raw camera MediaStreamTrack and produces a new MediaStreamTrack
- * where the outer surroundings are blurred while keeping the center portrait sharp.
+ * where the outer surroundings are blurred or replaced with a studio gradient
+ * while keeping the center portrait sharp.
  */
-export function createBlurredVideoTrack(rawVideoTrack) {
+export function createBlurredVideoTrack(rawVideoTrack, mode = "blur") {
   const video = document.createElement("video");
   video.muted = true;
   video.playsInline = true;
@@ -23,16 +32,25 @@ export function createBlurredVideoTrack(rawVideoTrack) {
   maskCanvas.height = height;
   const maskCtx = maskCanvas.getContext("2d");
 
+  const preset = BACKGROUND_PRESETS.find((p) => p.id === mode);
   let stopped = false;
   let rafId = null;
 
   const drawFrame = () => {
     if (stopped) return;
     if (video.readyState >= 2) {
-      // 1. Draw blurred full background
+      // 1. Draw blurred video or virtual gradient background
       outCtx.save();
-      outCtx.filter = "blur(14px)";
-      outCtx.drawImage(video, 0, 0, width, height);
+      if (preset?.colors) {
+        const bgGrad = outCtx.createLinearGradient(0, 0, width, height);
+        bgGrad.addColorStop(0, preset.colors[0]);
+        bgGrad.addColorStop(1, preset.colors[1]);
+        outCtx.fillStyle = bgGrad;
+        outCtx.fillRect(0, 0, width, height);
+      } else {
+        outCtx.filter = "blur(14px)";
+        outCtx.drawImage(video, 0, 0, width, height);
+      }
       outCtx.restore();
 
       // 2. Prepare sharp portrait cutout using a soft feathered elliptical mask
@@ -55,7 +73,7 @@ export function createBlurredVideoTrack(rawVideoTrack) {
       maskCtx.drawImage(video, 0, 0, width, height);
       maskCtx.restore();
 
-      // 3. Composite sharp portrait over blurred background
+      // 3. Composite sharp portrait over background
       outCtx.drawImage(maskCanvas, 0, 0, width, height);
     }
     rafId = requestAnimationFrame(drawFrame);

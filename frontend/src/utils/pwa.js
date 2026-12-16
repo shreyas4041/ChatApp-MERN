@@ -21,7 +21,19 @@ export const initPwaSupport = () => {
 
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => {
-      navigator.serviceWorker.register("/sw.js").catch(() => {});
+      if (process.env.NODE_ENV === "production") {
+        navigator.serviceWorker.register("/sw.js").catch(() => {});
+      } else {
+        // In development, unregister any cached SW so Webpack HMR hot-update.json never loops on stale chunks.
+        navigator.serviceWorker.getRegistrations().then((regs) => {
+          regs.forEach((r) => r.unregister().catch(() => {}));
+        }).catch(() => {});
+        if ("caches" in window) {
+          caches.keys().then((keys) => {
+            keys.filter((k) => k.startsWith("vynora-")).forEach((k) => caches.delete(k));
+          }).catch(() => {});
+        }
+      }
     });
   }
 };

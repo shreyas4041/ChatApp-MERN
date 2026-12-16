@@ -207,6 +207,7 @@ const registerMeetingHandlers = (io, socket) => {
       reply({
         ok: true,
         whiteboard: rooms.getWhiteboard(code),
+        polls: rooms.getPolls(code),
         waiting: false,
         you: entry.user,
         isHost,
@@ -363,6 +364,33 @@ const registerMeetingHandlers = (io, socket) => {
     if (!currentCode) return;
     rooms.clearWhiteboard(currentCode);
     io.to(rooms.roomName(currentCode)).emit("meeting:board-clear");
+  });
+
+  // ----- Live in-meeting polls -----
+  socket.on("meeting:poll-create", (data = {}) => {
+    if (!currentCode) return;
+    const question = typeof data.question === "string" ? data.question.trim().slice(0, 200) : "";
+    const options = Array.isArray(data.options)
+      ? data.options.map((o) => String(o || "").trim().slice(0, 100)).filter(Boolean).slice(0, 6)
+      : [];
+    if (!question || options.length < 2) return;
+    const poll = {
+      id: crypto.randomUUID(),
+      question,
+      options: options.map((text) => ({ text, votes: [] })),
+      createdBy: socket.user?.username || "Member",
+      createdAt: Date.now(),
+    };
+    const next = rooms.addPoll(currentCode, poll);
+    io.to(rooms.roomName(currentCode)).emit("meeting:polls", { polls: next });
+  });
+
+  socket.on("meeting:poll-vote", (data = {}) => {
+    if (!currentCode) return;
+    const { pollId, optionIndex } = data;
+    if (typeof pollId !== "string" || !Number.isInteger(optionIndex)) return;
+    const next = rooms.votePoll(currentCode, pollId, optionIndex, userId);
+    if (next) io.to(rooms.roomName(currentCode)).emit("meeting:polls", { polls: next });
   });
 
   socket.on("meeting:leave", () => leave());
